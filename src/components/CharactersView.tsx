@@ -169,7 +169,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
     <div className="max-w-[1240px] mx-auto px-4 sm:px-8 py-8 space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-neutral-200 dark:border-[#263042]">
-        <div>
+        <div className="min-w-0">
           <p className="text-xs text-[#6B7280] dark:text-[#94A3B8]">
             {project.title} <span aria-hidden="true">·</span> {project.universe}
           </p>
@@ -184,7 +184,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
         <button
           type="button"
           onClick={() => openEditor(emptyCharacter())}
-          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-[#1D4ED8] dark:bg-[#2563EB] hover:bg-[#1E40AF] dark:hover:bg-[#1D4ED8] rounded-lg transition-colors whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-[#1D4ED8] dark:bg-[#2563EB] hover:bg-[#1E40AF] dark:hover:bg-[#1D4ED8] rounded-lg transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
         >
           <Plus className="w-4 h-4" />
           Add Character
@@ -193,7 +193,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
 
       {/* Filter & Search Bar */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="inline-flex items-center gap-1 p-1 bg-neutral-100 dark:bg-[#1E293B] rounded-lg overflow-x-auto">
+        <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-neutral-100 dark:bg-[#1E293B] rounded-lg max-w-full">
           {ROLE_FILTERS.map((role) => (
             <button
               key={role}

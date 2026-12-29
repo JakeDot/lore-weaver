@@ -453,7 +453,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                             <span className="text-xs text-[#991B1B] dark:text-[#FCA5A5]">
                               Delete Scene {String(turn.turnNumber).padStart(2, '0')}?
                             </span>
-                            <div className="flex items-center gap-1.5 shrink-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <button
                                 type="button"
                                 onClick={() => setConfirmDeleteSceneId(null)}
@@ -534,7 +534,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                 </button>
 
                 {chapters.length > 0 && (
-                  <div className="pt-3 border-t border-neutral-100 dark:border-[#1E293B] flex items-center gap-2">
+                  <div className="pt-3 border-t border-neutral-100 dark:border-[#1E293B] flex flex-wrap items-center gap-2">
                     <select
                       value={targetExistingChapterId}
                       onChange={(e) => setTargetExistingChapterId(e.target.value)}
@@ -609,7 +609,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                 >
                   {/* Chapter Header */}
                   <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-4 border-b border-neutral-100 dark:border-[#1E293B]">
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <p className="text-xs font-mono tabular-nums text-[#6B7280] dark:text-[#94A3B8]">
                         Chapter {String(chapter.chapterNumber).padStart(2, '0')}{' '}
                         <span aria-hidden="true">·</span> {chTurns.length}{' '}
@@ -625,7 +625,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                       )}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
                       <button
                         type="button"
                         onClick={() => handleMoveChapter(chapter.id, -1)}
@@ -845,7 +845,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                       <p className="text-sm text-[#991B1B] dark:text-[#FCA5A5]">
                         Delete <span className="font-semibold">Chapter {String(chapter.chapterNumber).padStart(2, '0')}: {chapter.title}</span>? All underlying scenes will be preserved as ungrouped scenes.
                       </p>
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteChapterId(null)}
@@ -904,7 +904,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
 
                   {/* Mode Switcher */}
                   <div className="flex items-center justify-between gap-4">
-                    <div className="inline-flex items-center gap-1 p-1 bg-neutral-100 dark:bg-[#1E293B] rounded-lg">
+                    <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-neutral-100 dark:bg-[#1E293B] rounded-lg max-w-full">
                       <button
                         type="button"
                         onClick={() =>
@@ -1007,12 +1007,12 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                             />
                           ) : (
                             <>
-                              <div className="flex items-center justify-between gap-2">
-                                <p className="text-xs font-mono tabular-nums text-[#6B7280] dark:text-[#94A3B8]">
+                              <div className="flex flex-wrap items-start justify-between gap-2">
+                                <p className="text-xs font-mono tabular-nums text-[#6B7280] dark:text-[#94A3B8] min-w-0 flex-1">
                                   Scene {String(turn.turnNumber).padStart(2, '0')} · {turn.sceneTitle} ·{' '}
                                   {turn.location}
                                 </p>
-                                <div className="flex items-center gap-1 shrink-0">
+                                <div className="flex flex-wrap items-center gap-1 shrink-0">
                                   {onUpdateTurnIllustration && (
                                     <button
                                       type="button"
@@ -1107,7 +1107,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                                     <span className="text-xs text-[#991B1B] dark:text-[#FCA5A5]">
                                       Delete Scene {String(turn.turnNumber).padStart(2, '0')} permanently?
                                     </span>
-                                    <div className="flex items-center gap-1.5 shrink-0">
+                                    <div className="flex flex-wrap items-center gap-1.5">
                                       <button
                                         type="button"
                                         onClick={() => setConfirmDeleteSceneId(null)}
@@ -1254,7 +1254,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
             </button>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 min-w-0 max-w-full">
           <button
             type="button"
             disabled={isExportingPdf}

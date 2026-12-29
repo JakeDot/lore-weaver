@@ -13,6 +13,11 @@
     background-color: #F8F9FA;
     color: #111827;
     color-scheme: light;
+    overflow-x: clip;
+  }
+
+  body {
+    overflow-x: clip;
   }
 
   html.dark {

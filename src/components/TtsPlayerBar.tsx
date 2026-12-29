@@ -76,7 +76,7 @@ export const TtsPlayerBar: React.FC<TtsPlayerBarProps> = ({
         </div>
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0 flex-1">
             {isThisLoading ? (
               <span className="inline-flex items-center gap-2 text-xs font-medium text-[#1D4ED8] dark:text-[#60A5FA]">
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -104,7 +104,7 @@ export const TtsPlayerBar: React.FC<TtsPlayerBarProps> = ({
                 >
                   <Square className="w-3.5 h-3.5" />
                 </button>
-                <div className="flex items-center gap-2 min-w-[160px] sm:min-w-[220px]">
+                <div className="flex items-center gap-2 min-w-0 w-full sm:w-auto sm:min-w-[220px] flex-1">
                   <Volume2 className="w-3.5 h-3.5 text-[#6B7280] dark:text-[#94A3B8] shrink-0" />
                   <input
                     type="range"
@@ -114,7 +114,7 @@ export const TtsPlayerBar: React.FC<TtsPlayerBarProps> = ({
                     value={Math.min(speech.currentTime, speech.duration || 1)}
                     onChange={(e) => speech.seek(Number(e.target.value))}
                     aria-label="Audio playback position"
-                    className="w-full accent-[#1D4ED8] cursor-pointer"
+                    className="w-full min-w-0 accent-[#1D4ED8] cursor-pointer"
                   />
                   <span className="text-[11px] font-mono tabular-nums text-[#6B7280] dark:text-[#94A3B8] whitespace-nowrap shrink-0">
                     {formatAudioTime(speech.currentTime)} / {formatAudioTime(speech.duration)}
@@ -124,7 +124,7 @@ export const TtsPlayerBar: React.FC<TtsPlayerBarProps> = ({
             )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 max-w-full">
             <label htmlFor={`tts-voice-${itemKey}`} className="sr-only">
               Narrator Voice
             </label>
@@ -133,7 +133,7 @@ export const TtsPlayerBar: React.FC<TtsPlayerBarProps> = ({
               disabled={isThisLoading}
               value={speech.voice}
               onChange={(e) => speech.changeVoice(e.target.value as TtsVoiceName)}
-              className="px-2.5 py-1 text-xs bg-white dark:bg-[#111827] border border-neutral-300 dark:border-[#334155] rounded-md focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] dark:focus:ring-[#60A5FA] disabled:opacity-50"
+              className="px-2.5 py-1 text-xs bg-white dark:bg-[#111827] border border-neutral-300 dark:border-[#334155] rounded-md focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] dark:focus:ring-[#60A5FA] disabled:opacity-50 max-w-full"
             >
               {VOICE_OPTIONS.map((v) => (
                 <option key={v.id} value={v.id}>

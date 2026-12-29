@@ -80,8 +80,8 @@ export const StoryTurnSearchBar: React.FC<StoryTurnSearchBarProps> = ({
         </div>
 
         {/* Character Filter Dropdown */}
-        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
-          <div className="relative flex-1 sm:flex-initial min-w-[160px]">
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 min-w-0 max-w-full">
+          <div className="relative flex-1 min-w-0 sm:flex-initial sm:min-w-[160px]">
             <Users
               aria-hidden="true"
               className="w-3.5 h-3.5 text-[#6B7280] dark:text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -103,7 +103,7 @@ export const StoryTurnSearchBar: React.FC<StoryTurnSearchBarProps> = ({
           </div>
 
           {/* Direct Jump-to-Scene Dropdown */}
-          <div className="flex-1 sm:flex-initial min-w-[170px]">
+          <div className="flex-1 min-w-0 sm:flex-initial sm:min-w-[170px]">
             <select
               id="story-turn-jump-select"
               value=""
@@ -141,12 +141,12 @@ export const StoryTurnSearchBar: React.FC<StoryTurnSearchBarProps> = ({
               )}
             </p>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
               {/* Interactive Filter vs Show-All Segmented Control */}
               <div
                 role="group"
                 aria-label="Search display mode"
-                className="inline-flex items-center p-0.5 bg-neutral-100 dark:bg-[#1E293B] rounded-lg"
+                className="inline-flex flex-wrap items-center p-0.5 bg-neutral-100 dark:bg-[#1E293B] rounded-lg max-w-full"
               >
                 <button
                   type="button"

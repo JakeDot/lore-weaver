@@ -192,7 +192,7 @@ export const SavePointsView: React.FC<SavePointsViewProps> = ({
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => onRestoreSavePoint(sp.id)}
@@ -249,7 +249,7 @@ export const SavePointsView: React.FC<SavePointsViewProps> = ({
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 min-w-0 max-w-full">
           <button
             type="button"
             disabled={isExportingPdf}

@@ -138,7 +138,7 @@ export const CrossIndexView: React.FC<CrossIndexViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 min-w-0 max-w-full">
           <button
             type="button"
             onClick={onRunAudit}
@@ -232,7 +232,7 @@ export const CrossIndexView: React.FC<CrossIndexViewProps> = ({
 
       {/* Filter & Search Bar */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="inline-flex items-center gap-1 p-1 bg-neutral-100 dark:bg-[#1E293B] rounded-lg overflow-x-auto">
+        <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-neutral-100 dark:bg-[#1E293B] rounded-lg max-w-full">
           {CATEGORY_OPTIONS.map((cat) => (
             <button
               key={cat.id}
@@ -321,7 +321,7 @@ export const CrossIndexView: React.FC<CrossIndexViewProps> = ({
                   )}
                 </div>
 
-                <div className="flex items-center gap-1 shrink-0">
+                <div className="flex flex-wrap items-center gap-1 shrink-0">
                   <button
                     type="button"
                     onClick={() => onTogglePin(entry.id)}
@@ -386,7 +386,7 @@ export const CrossIndexView: React.FC<CrossIndexViewProps> = ({
             </div>
 
             <form onSubmit={handleSaveEntry} className="p-6 space-y-4 overflow-y-auto overscroll-contain flex-1 min-h-0">
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-medium text-[#111827] dark:text-[#F1F5F9] mb-1">
                     Category

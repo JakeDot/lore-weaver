@@ -85,7 +85,7 @@ export const SharedWorkView: React.FC<SharedWorkViewProps> = ({
   return (
     <div className="min-h-screen bg-[#F8F9FA] dark:bg-[#0B0F17] text-[#111827] dark:text-[#F1F5F9]">
       <header className="sticky top-0 z-30 bg-white dark:bg-[#111827] border-b border-neutral-200 dark:border-[#263042]">
-        <div className="max-w-[960px] mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-[960px] mx-auto px-4 sm:px-8 min-h-16 py-2 sm:py-0 flex flex-wrap items-center justify-between gap-2 sm:gap-4">
           <button
             type="button"
             onClick={onExit}

@@ -390,7 +390,7 @@ export const NewStoryModal: React.FC<NewStoryModalProps> = ({
                                     setRenameDraft('');
                                   }
                                 }}
-                                className="font-editorial text-base font-semibold text-[#111827] dark:text-[#F1F5F9] bg-white dark:bg-[#111827] border border-neutral-300 dark:border-[#334155] rounded-lg px-2.5 py-1 min-w-[180px] flex-1 max-w-md focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] dark:focus:ring-[#60A5FA]"
+                                className="font-editorial text-base font-semibold text-[#111827] dark:text-[#F1F5F9] bg-white dark:bg-[#111827] border border-neutral-300 dark:border-[#334155] rounded-lg px-2.5 py-1 min-w-0 w-full sm:w-auto sm:min-w-[180px] flex-1 max-w-md focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] dark:focus:ring-[#60A5FA]"
                               />
                               <button
                                 type="submit"

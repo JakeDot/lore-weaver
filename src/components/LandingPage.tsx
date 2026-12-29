@@ -254,7 +254,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div
               role="tablist"
               aria-label="Discover Sections"
-              className="inline-flex items-center bg-neutral-100 dark:bg-[#1E293B] border border-neutral-200 dark:border-[#263042] rounded-lg p-0.5"
+              className="inline-flex flex-wrap items-center bg-neutral-100 dark:bg-[#1E293B] border border-neutral-200 dark:border-[#263042] rounded-lg p-0.5 max-w-full"
             >
               {(
                 [

@@ -2149,7 +2149,7 @@ export default function App() {
                 Live Collaboration Room
               </span>
               <span className="text-[#93C5FD] dark:text-[#60A5FA]/70">·</span>
-              <span className="font-medium truncate max-w-[260px]">
+              <span className="font-medium truncate max-w-full sm:max-w-[260px]">
                 {collabSession.project.title}
               </span>
               <span className="text-[#93C5FD] dark:text-[#60A5FA]/70">·</span>
@@ -2164,7 +2164,7 @@ export default function App() {
               {(collabRoom.lastActivity || collabSession.lastEditedByName) && (
                 <>
                   <span className="text-[#93C5FD] dark:text-[#60A5FA]/70">·</span>
-                  <span className="text-[#475569] dark:text-[#CBD5E1] truncate max-w-[280px]">
+                  <span className="text-[#475569] dark:text-[#CBD5E1] truncate max-w-full sm:max-w-[280px]">
                     {collabRoom.lastActivity ||
                       `Last edit by ${collabSession.lastEditedByName}`}
                   </span>
@@ -2175,7 +2175,7 @@ export default function App() {
               )}
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
               <button
                 type="button"
                 onClick={() =>

@@ -51,6 +51,12 @@ import {
   extractHighlightTerms,
   matchStoryTurns,
 } from '../utils/turnSearch';
+import {
+  computeElementScrollTop,
+  focusAndScrollToElement,
+  getStickyHeaderOffset,
+  prefersReducedMotion,
+} from '../utils/scrollFocus';
 import { AuthorNoteBlock } from './AuthorNoteBlock';
 import { CommentAddPayload, CommentsSection } from './CommentsSection';
 import { CustomActionForm, CustomActionFormHandle } from './CustomActionForm';
@@ -238,14 +244,22 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
   const [characterFilter, setCharacterFilter] = useState('');
   const [filterStream, setFilterStream] = useState(true);
   const [highlightedTurnId, setHighlightedTurnId] = useState<string | null>(null);
+  const [pendingFocusTurnId, setPendingFocusTurnId] = useState<string | null>(null);
   const latestSceneRef = useRef<HTMLElement>(null);
   const turnCardRefs = useRef<Record<string, HTMLElement | null>>({});
   const highlightTimerRef = useRef<number | null>(null);
+  const activeScrollCleanupRef = useRef<(() => void) | null>(null);
+  const prevProjectIdRef = useRef(project.id);
   const prevTurnCountRef = useRef(project.turns.length);
+  const prevLastTurnIdRef = useRef<string | null>(
+    project.turns[project.turns.length - 1]?.id ?? null,
+  );
   const pendingRef = useRef<HTMLDivElement>(null);
   const customActionFormRef = useRef<CustomActionFormHandle>(null);
 
   useEffect(() => {
+    activeScrollCleanupRef.current?.();
+    activeScrollCleanupRef.current = null;
     setEditingTurnId(null);
     setIsEditingStoryNotes(false);
     setIsEditingTitle(false);
@@ -262,11 +276,16 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
     setSearchQuery('');
     setCharacterFilter('');
     setHighlightedTurnId(null);
+    setPendingFocusTurnId(null);
+    prevProjectIdRef.current = project.id;
     prevTurnCountRef.current = project.turns.length;
+    prevLastTurnIdRef.current = project.turns[project.turns.length - 1]?.id ?? null;
   }, [project.id]);
 
   useEffect(() => {
     return () => {
+      activeScrollCleanupRef.current?.();
+      activeScrollCleanupRef.current = null;
       if (highlightTimerRef.current !== null) {
         window.clearTimeout(highlightTimerRef.current);
       }
@@ -444,6 +463,16 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
     return terms;
   }, [searchQuery, characterFilter]);
 
+  const triggerHighlightTurn = useCallback((turnId: string) => {
+    setHighlightedTurnId(turnId);
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedTurnId((curr) => (curr === turnId ? null : curr));
+    }, 2400);
+  }, []);
+
   const handleJumpToTurn = (turnId: string) => {
     if (displayMode === 'scene') {
       setSelectedSceneId(turnId);
@@ -459,39 +488,96 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
       setFilterStream(false);
     }
 
-    const scrollAndHighlight = () => {
-      const targetEl = turnCardRefs.current[turnId];
-      if (!targetEl) return;
-      targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      setHighlightedTurnId(turnId);
-      if (highlightTimerRef.current !== null) {
-        window.clearTimeout(highlightTimerRef.current);
-      }
-      highlightTimerRef.current = window.setTimeout(() => {
-        setHighlightedTurnId((curr) => (curr === turnId ? null : curr));
-      }, 2200);
-    };
-
-    requestAnimationFrame(() => requestAnimationFrame(scrollAndHighlight));
+    setPendingFocusTurnId(turnId);
   };
 
+  // Scroll the pending generation skeleton cleanly into view below the sticky header
   useEffect(() => {
-    if (isAdvancing && pendingRef.current) {
-      pendingRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }
+    if (!isAdvancing) return;
+    let cancelled = false;
+    let raf2: number | null = null;
+    const raf1 = requestAnimationFrame(() => {
+      if (cancelled) return;
+      raf2 = requestAnimationFrame(() => {
+        if (cancelled) return;
+        const el = pendingRef.current;
+        if (!el) return;
+        const offset = getStickyHeaderOffset(16);
+        const rect = el.getBoundingClientRect();
+        const vh = window.innerHeight || 0;
+        const comfortablyVisible = rect.top >= offset && rect.bottom <= vh - 24;
+        if (!comfortablyVisible) {
+          const top = computeElementScrollTop(el, offset);
+          const behavior: ScrollBehavior = prefersReducedMotion() ? 'auto' : 'smooth';
+          if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+            window.scrollTo({ top, behavior });
+          } else if (typeof el.scrollIntoView === 'function') {
+            el.scrollIntoView({ behavior, block: 'start' });
+          }
+        }
+      });
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf1);
+      if (raf2 !== null) {
+        cancelAnimationFrame(raf2);
+      }
+    };
   }, [isAdvancing]);
 
+  // Phase 1: detect a newly generated scene appended to the SAME story, clear
+  // filters, reveal the right chapter/scene view, and queue post-render focus.
   useEffect(() => {
-    if (project.turns.length > prevTurnCountRef.current) {
+    const newLastTurn = project.turns[project.turns.length - 1] ?? null;
+    const sameProject = prevProjectIdRef.current === project.id;
+    const turnAdded =
+      sameProject &&
+      newLastTurn !== null &&
+      project.turns.length > prevTurnCountRef.current &&
+      newLastTurn.id !== prevLastTurnIdRef.current;
+
+    if (turnAdded && newLastTurn) {
       setSearchQuery('');
       setCharacterFilter('');
-      setSelectedSceneId(project.turns[project.turns.length - 1]?.id ?? null);
-      if (latestSceneRef.current) {
-        latestSceneRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      setSelectedSceneId(newLastTurn.id);
+      const chIdx = chapterGroups.findIndex((g) =>
+        g.turns.some((t) => t.id === newLastTurn.id),
+      );
+      if (chIdx >= 0) {
+        setSelectedChapterIdx(chIdx);
       }
+      setPendingFocusTurnId(newLastTurn.id);
     }
+
+    prevProjectIdRef.current = project.id;
     prevTurnCountRef.current = project.turns.length;
-  }, [project.turns]);
+    prevLastTurnIdRef.current = newLastTurn?.id ?? null;
+  }, [project.id, project.turns, chapterGroups]);
+
+  // Phase 2: once the target scene card is actually rendered and visible in
+  // displayedTurns (and pending skeleton has collapsed), scroll & focus reliably.
+  useEffect(() => {
+    if (!pendingFocusTurnId || isAdvancing) return;
+    const isVisible = displayedTurns.some((t) => t.id === pendingFocusTurnId);
+    if (!isVisible) return;
+
+    const targetEl = turnCardRefs.current[pendingFocusTurnId];
+    if (!targetEl) return;
+
+    const focusId = pendingFocusTurnId;
+    setPendingFocusTurnId(null);
+    triggerHighlightTurn(focusId);
+
+    activeScrollCleanupRef.current?.();
+    activeScrollCleanupRef.current = focusAndScrollToElement(targetEl, {
+      extraPadding: 16,
+      moveFocus: true,
+      onDone: () => {
+        activeScrollCleanupRef.current = null;
+      },
+    });
+  }, [pendingFocusTurnId, displayedTurns, isAdvancing, triggerHighlightTurn]);
 
   const handleChoiceClick = (choice: StoryChoice) => {
     if (isAdvancing) return;
@@ -583,7 +669,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                     setIsEditingTitle(false);
                   }
                 }}
-                className="font-editorial text-2xl sm:text-3xl font-semibold text-[#111827] dark:text-[#F1F5F9] bg-white dark:bg-[#111827] border border-neutral-300 dark:border-[#334155] rounded-lg px-3 py-1 min-w-[220px] flex-1 max-w-xl focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] dark:focus:ring-[#60A5FA]"
+                className="font-editorial text-2xl sm:text-3xl font-semibold text-[#111827] dark:text-[#F1F5F9] bg-white dark:bg-[#111827] border border-neutral-300 dark:border-[#334155] rounded-lg px-3 py-1 min-w-0 w-full sm:w-auto sm:min-w-[220px] flex-1 max-w-xl focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] dark:focus:ring-[#60A5FA]"
               />
               <button
                 type="submit"
@@ -644,7 +730,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
         {/* Visibility/Tags + Two Links for This Story: Share Link & Collaboration Link */}
         <div
           aria-label="Story Share and Collaboration Links"
-          className="flex flex-wrap items-center gap-2 shrink-0"
+          className="flex flex-wrap items-center gap-2 min-w-0 max-w-full"
         >
           {onEditTagsAndVisibility && (
             <button
@@ -692,7 +778,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
               <span>Author Notes</span>
             </button>
           )}
-          <div className="inline-flex items-center border border-neutral-300 dark:border-[#334155] rounded-lg bg-white dark:bg-[#111827] overflow-hidden">
+          <div className="inline-flex items-center border border-neutral-300 dark:border-[#334155] rounded-lg bg-white dark:bg-[#111827] overflow-hidden max-w-full">
             <button
               type="button"
               onClick={onShareStory}
@@ -727,7 +813,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
             )}
           </div>
 
-          <div className="inline-flex items-center border border-neutral-300 dark:border-[#334155] rounded-lg bg-white dark:bg-[#111827] overflow-hidden">
+          <div className="inline-flex items-center border border-neutral-300 dark:border-[#334155] rounded-lg bg-white dark:bg-[#111827] overflow-hidden max-w-full">
             <button
               type="button"
               onClick={onCollaborateStory}
@@ -790,7 +876,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
           <p className="text-sm text-[#991B1B] dark:text-[#FCA5A5]">
             Delete <span className="font-semibold">{project.title}</span> from your library? This cannot be undone.
           </p>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => setConfirmDeleteStory(false)}
@@ -954,7 +1040,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
             <div
               role="group"
               aria-label="Workspace display mode"
-              className="inline-flex items-center bg-neutral-100 dark:bg-[#1E293B] border border-neutral-200 dark:border-[#263042] rounded-lg p-0.5"
+              className="inline-flex flex-wrap items-center bg-neutral-100 dark:bg-[#1E293B] border border-neutral-200 dark:border-[#263042] rounded-lg p-0.5 max-w-full"
             >
               {(
                 [
@@ -979,7 +1065,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
             </div>
 
             {displayMode === 'scene' && project.turns.length > 0 && (
-              <div className="flex items-center gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
                 <button
                   type="button"
                   disabled={activeSceneIndex <= 0}
@@ -1014,13 +1100,13 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
             )}
 
             {displayMode === 'chapters' && chapterGroups.length > 0 && (
-              <div className="flex items-center gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2 text-xs min-w-0 max-w-full">
                 {chapterGroups.length > 1 ? (
                   <select
                     aria-label="Select chapter"
                     value={clampedChapterIdx}
                     onChange={(e) => setSelectedChapterIdx(Number(e.target.value))}
-                    className="px-2.5 py-1.5 text-xs text-[#111827] dark:text-[#F1F5F9] bg-white dark:bg-[#111827] border border-neutral-300 dark:border-[#334155] rounded-lg"
+                    className="px-2.5 py-1.5 text-xs text-[#111827] dark:text-[#F1F5F9] bg-white dark:bg-[#111827] border border-neutral-300 dark:border-[#334155] rounded-lg min-w-0 max-w-full"
                   >
                     {chapterGroups.map((g, idx) => (
                       <option key={g.id} value={idx}>
@@ -1084,7 +1170,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                 <p className="text-sm text-[#991B1B] dark:text-[#FCA5A5]">
                   Delete <span className="font-semibold">{activeChapterGroup.title}</span>? All underlying scenes will be preserved as ungrouped scenes.
                 </p>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => setConfirmDeleteChapterId(null)}
@@ -1316,6 +1402,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                   <article
                   id={`story-turn-${turn.turnNumber}`}
                   data-turn-number={turn.turnNumber}
+                  tabIndex={-1}
                   ref={(el) => {
                     turnCardRefs.current[turn.id] = el;
                     if (isLatest) {
@@ -1324,7 +1411,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                       ).current = el;
                     }
                   }}
-                  className={`scroll-mt-24 bg-white dark:bg-[#111827] border rounded-xl p-6 sm:p-8 transition-shadow ${
+                  className={`scroll-mt-24 focus:outline-none bg-white dark:bg-[#111827] border rounded-xl p-6 sm:p-8 transition-shadow ${
                     isHighlighted
                       ? 'border-[#1D4ED8] dark:border-[#60A5FA] ring-2 ring-[#1D4ED8]/25 dark:ring-[#60A5FA]/30'
                       : 'border-neutral-200 dark:border-[#263042]'
@@ -1349,7 +1436,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                     <>
                       {/* Scene Header */}
                       <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-neutral-100 dark:border-[#1E293B]">
-                        <div>
+                        <div className="min-w-0 flex-1">
                           <p className="text-xs font-mono tabular-nums text-[#6B7280] dark:text-[#94A3B8]">
                             {chapterInfo && (
                               <>
@@ -1368,7 +1455,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                           </h2>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
                           <button
                             type="button"
                             onClick={() => speech.togglePlay(ttsItem)}
@@ -1559,7 +1646,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                             <p className="text-xs text-[#991B1B] dark:text-[#FCA5A5]">
                               Delete <span className="font-semibold">Scene {String(turn.turnNumber).padStart(2, '0')}: {turn.sceneTitle}</span> permanently?
                             </p>
-                            <div className="flex items-center gap-2 shrink-0">
+                            <div className="flex flex-wrap items-center gap-2">
                               <button
                                 type="button"
                                 onClick={() => setConfirmDeleteSceneId(null)}
@@ -1707,7 +1794,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
               <div
                 ref={pendingRef}
                 aria-live="polite"
-                className="bg-white dark:bg-[#111827] border border-neutral-200 dark:border-[#263042] rounded-xl p-6 sm:p-8 space-y-4"
+                className="scroll-mt-24 bg-white dark:bg-[#111827] border border-neutral-200 dark:border-[#263042] rounded-xl p-6 sm:p-8 space-y-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-neutral-100 dark:border-[#1E293B]">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
@@ -2062,7 +2149,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleQuickSave} className="flex gap-2">
+            <form onSubmit={handleQuickSave} className="flex flex-wrap gap-2">
               <input
                 type="text"
                 value={quickSaveLabel}

@@ -60,7 +60,7 @@ export const TopNav: React.FC<TopNavProps> = ({
 
   return (
     <header className="sticky top-0 z-30 bg-white dark:bg-[#111827] border-b border-neutral-200 dark:border-[#263042]">
-      <div className="max-w-[1320px] mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-6">
+      <div className="max-w-[1320px] mx-auto px-4 sm:px-8 min-h-16 py-2 md:py-0 flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
         {/* Zone 1: Single text element wordmark */}
         <button
           type="button"
@@ -73,7 +73,7 @@ export const TopNav: React.FC<TopNavProps> = ({
         {/* Zone 2: Navigation links */}
         <nav
           aria-label="Primary Workspace"
-          className="flex items-center gap-5 sm:gap-7 overflow-x-auto no-scrollbar"
+          className="order-3 w-full md:order-none md:w-auto flex flex-wrap items-center gap-x-4 gap-y-1 sm:gap-x-6 min-w-0"
         >
           {NAV_ITEMS.map((item) => {
             const isActive = activeTab === item.id;
@@ -82,7 +82,7 @@ export const TopNav: React.FC<TopNavProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
-                className={`relative py-5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] dark:focus-visible:ring-[#60A5FA] ${
+                className={`relative py-2 md:py-5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] dark:focus-visible:ring-[#60A5FA] ${
                   isActive
                     ? 'text-[#111827] dark:text-[#F1F5F9]'
                     : 'text-[#6B7280] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F1F5F9]'
@@ -101,7 +101,7 @@ export const TopNav: React.FC<TopNavProps> = ({
         </nav>
 
         {/* Zone 3: Theme Toggle, Studio Settings Gear, Icon-only Account Button & New Story */}
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
           {onCycleThemeMode && (
             <button
               type="button"

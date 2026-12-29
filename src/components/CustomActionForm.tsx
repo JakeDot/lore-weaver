@@ -110,11 +110,11 @@ export const CustomActionForm = React.memo(
                 Please enter an action or dialogue before continuing the story.
               </p>
             )}
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <span className="text-xs text-[#6B7280] dark:text-[#94A3B8]">
                 Press Enter for a new line. Click Continue Story to submit.
               </span>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2">
                 {disabled && onCancel && (
                   <button
                     type="button"

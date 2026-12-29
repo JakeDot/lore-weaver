@@ -393,7 +393,7 @@ export const PublicStoryView: React.FC<PublicStoryViewProps> = ({
         <div
           role="group"
           aria-label="Reader display scope"
-          className="inline-flex items-center bg-neutral-100 dark:bg-[#1E293B] border border-neutral-200 dark:border-[#263042] rounded-lg p-0.5"
+          className="inline-flex flex-wrap items-center bg-neutral-100 dark:bg-[#1E293B] border border-neutral-200 dark:border-[#263042] rounded-lg p-0.5 max-w-full"
         >
           {(
             [
@@ -418,7 +418,7 @@ export const PublicStoryView: React.FC<PublicStoryViewProps> = ({
         </div>
 
         {displayMode === 'scene' && story.turns.length > 0 && (
-          <div className="flex items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
             <button
               type="button"
               disabled={clampedTurnIndex === 0}
@@ -450,7 +450,7 @@ export const PublicStoryView: React.FC<PublicStoryViewProps> = ({
             aria-label="Select chapter to read"
             value={clampedChapterIdx}
             onChange={(e) => setSelectedChapterIdx(Number(e.target.value))}
-            className="px-2.5 py-1.5 text-xs text-[#111827] dark:text-[#F1F5F9] bg-white dark:bg-[#111827] border border-neutral-300 dark:border-[#334155] rounded-lg"
+            className="px-2.5 py-1.5 text-xs text-[#111827] dark:text-[#F1F5F9] bg-white dark:bg-[#111827] border border-neutral-300 dark:border-[#334155] rounded-lg min-w-0 max-w-full"
           >
             {chapterGroups.map((g, idx) => (
               <option key={g.id} value={idx}>

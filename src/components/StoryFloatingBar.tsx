@@ -254,7 +254,7 @@ export const StoryFloatingBar: React.FC<StoryFloatingBarProps> = ({
           <div
             role="group"
             aria-label="Story display mode"
-            className="inline-flex items-center bg-neutral-100 dark:bg-[#1E293B] border border-neutral-200 dark:border-[#263042] rounded-lg p-0.5 shrink-0"
+            className="inline-flex flex-wrap items-center bg-neutral-100 dark:bg-[#1E293B] border border-neutral-200 dark:border-[#263042] rounded-lg p-0.5 max-w-full"
           >
             {DISPLAY_OPTIONS.map((opt) => {
               const active = displayMode === opt.id;
@@ -276,7 +276,7 @@ export const StoryFloatingBar: React.FC<StoryFloatingBarProps> = ({
           </div>
 
           {!collapsed && (
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
               {onPersistNow && (
                 <button
                   type="button"
