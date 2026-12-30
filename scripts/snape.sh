@@ -86,7 +86,10 @@ find_story_context() {
 get_story_git_dir() {
   local sdir="$1"
   local sslug="$2"
-  if [ -n "$PARENT_GIT_DIR" ]; then
+  if [ -z "${PARENT_GIT_DIR:-}" ] && [ -d ".git" ] && [ -d "stories" ]; then
+    PARENT_GIT_DIR="$(pwd)/.git"
+  fi
+  if [ -n "${PARENT_GIT_DIR:-}" ]; then
     printf '%s/stories/%s' "$PARENT_GIT_DIR" "$sslug"
   else
     printf '%s/.git' "$sdir"
@@ -1638,8 +1641,84 @@ EOF
   hash)
     spec="${1:-}"
     if [ -z "$spec" ]; then
-      git rev-parse HEAD
+      found=0
+      if [ -f "STORY.md" ]; then
+        printf 'story\t%s\t%s\n' "STORY.md" "$(git_hash_safe "STORY.md")"
+        found=1
+      fi
+      if [ -d "stories" ]; then
+        for story_dir in stories/*; do
+          [ -d "$story_dir" ] || continue
+          slug="$(basename "$story_dir")"
+          if [ -f "$story_dir/STORY.md" ]; then
+            story_git="$(get_story_git_dir "$story_dir" "$slug")"
+            if [ -d "$story_git" ]; then
+              story_hash="$(git_hash_safe "$story_dir/STORY.md")"
+            else
+              story_hash="$(git_hash_safe "$story_dir/STORY.md")"
+            fi
+            printf 'story\t%s\t%s\n' "$story_dir/STORY.md" "$story_hash"
+            found=1
+          fi
+          if [ -d "$story_dir/chapters" ]; then
+            for chapter_file in "$story_dir"/chapters/*.md; do
+              [ -f "$chapter_file" ] || continue
+              story_git="$(get_story_git_dir "$story_dir" "$slug")"
+              if [ -d "$story_git" ]; then
+                chapter_hash="$(git_hash_safe "$chapter_file")"
+              else
+                chapter_hash="$(git_hash_safe "$chapter_file")"
+              fi
+              printf 'chapter\t%s\t%s\n' "$chapter_file" "$chapter_hash"
+              found=1
+            done
+          fi
+          if [ -d "$story_dir/turns" ]; then
+            for turn_file in "$story_dir"/turns/*.md; do
+              [ -f "$turn_file" ] || continue
+              story_git="$(get_story_git_dir "$story_dir" "$slug")"
+              if [ -d "$story_git" ]; then
+                turn_hash="$(git_hash_safe "$turn_file")"
+              else
+                turn_hash="$(git_hash_safe "$turn_file")"
+              fi
+              printf 'turn\t%s\t%s\n' "$turn_file" "$turn_hash"
+              found=1
+            done
+          fi
+        done
+      fi
+      if [ "$found" -eq 0 ]; then
+        printf 'No stories, chapters, or turns found.\n'
+      fi
       exit 0
+    fi
+    if printf '%s' "$spec" | grep -Eq '^[0-9a-fA-F]{7,40}$'; then
+      resolved=""
+      blob_path=""
+      if git rev-parse --verify "${spec}^{blob}" >/dev/null 2>&1; then
+        resolved="$(git rev-parse "${spec}^{blob}")"
+        blob_path="$(git rev-list --objects --all | awk -v h="$resolved" '$1 == h { print substr($0, index($0, " ") + 1); exit }')"
+      fi
+      if [ -z "$resolved" ] && [ -d "stories" ]; then
+        for story_dir in stories/*; do
+          [ -d "$story_dir" ] || continue
+          slug="$(basename "$story_dir")"
+          story_git="$(get_story_git_dir "$story_dir" "$slug")"
+          if [ -d "$story_git" ] && git --git-dir="$story_git" --work-tree="$(cd "$story_dir" && pwd)" rev-parse --verify "${spec}^{blob}" >/dev/null 2>&1; then
+            resolved="$(git --git-dir="$story_git" --work-tree="$(cd "$story_dir" && pwd)" rev-parse "${spec}^{blob}")"
+            blob_path="$(git --git-dir="$story_git" --work-tree="$(cd "$story_dir" && pwd)" rev-list --objects --all | awk -v h="$resolved" '$1 == h { print substr($0, index($0, " ") + 1); exit }')"
+            [ -z "$blob_path" ] || blob_path="$story_dir/$blob_path"
+            break
+          fi
+        done
+      fi
+      if [ -n "$resolved" ]; then
+        printf 'blob\t%s\t%s\n' "${blob_path:-$resolved}" "$resolved"
+        exit 0
+      fi
+      printf 'Blob SHA-1 not found: %s\n' "$spec" >&2
+      exit 1
     fi
     case "$spec" in
       */*)
@@ -1848,8 +1927,23 @@ GEN_USAGE
         shift
         ;;
       *)
-        # Allow `snape gen "<prompt>" --out scene.html` by inferring mode from --out
-        sub_mode="auto"
+        # Allow a prompt-only invocation when generation options make the output type explicit.
+        has_auto_option=0
+        for gen_arg in "$@"; do
+          case "$gen_arg" in
+            --out|--size|--format|--seed|--title|--frontmatter|--no-art|--story|--illustrate|--chapter|--location)
+              has_auto_option=1
+              break
+              ;;
+          esac
+        done
+        if [ "$has_auto_option" -eq 1 ]; then
+          sub_mode="auto"
+        else
+          printf 'Unknown gen mode: %s\n' "$sub_mode" >&2
+          printf 'Run: snape gen --help\n' >&2
+          exit 1
+        fi
         ;;
     esac
 
@@ -2058,7 +2152,7 @@ Commands:
   snape attach <slug> <file> [--turn <n>]  Attach binary artwork & auto-commit
   snape gen <mode> "<prompt>" [options]    Offline generator (text, md, html, icon, illustration, turn)
   snape model                              Inspect local generative corpus & capabilities
-  snape hash <story-slug>[/turn-XX]        Print Git blob hash
+  snape hash [<sha-1>|<path>|<story-slug>[/chapter|turn]]  Print or resolve Git blob hashes
   snape savepoint <slug> <tag> [message]   Create Git tag save point
   snape log [story-slug]                   View commit history
   snape status [story-slug]                View working tree status
@@ -2086,7 +2180,7 @@ Commands:
   snape attach <slug> <file> [--turn <n>]  Attach binary artwork & auto-commit
   snape gen <mode> "<prompt>" [options]    Offline generator (text, md, html, icon, illustration, turn)
   snape model                              Inspect local generative corpus & capabilities
-  snape hash <story-slug>[/turn-XX]        Print Git blob hash
+  snape hash [<sha-1>|<path>|<story-slug>[/chapter|turn]]  Print or resolve Git blob hashes
   snape savepoint <slug> <tag> [message]   Create Git tag save point
   snape log [story-slug]                   View commit history
   snape status [story-slug]                View working tree status
@@ -2292,10 +2386,64 @@ if ($cmd -eq 'install') {
 }
 if ($cmd -eq 'hash') {
   if ($CliArgs.Length -lt 2) {
-    & git rev-parse HEAD
+    $found = $false
+    if (Test-Path -LiteralPath 'STORY.md') {
+      Write-Output "story`tSTORY.md`t$(Get-GitHash 'STORY.md')"
+      $found = $true
+    }
+    if (Test-Path -LiteralPath 'stories') {
+      foreach ($storyDir in Get-ChildItem -LiteralPath 'stories' -Directory) {
+        $storyMd = Join-Path $storyDir.FullName 'STORY.md'
+        if (Test-Path -LiteralPath $storyMd) {
+          Write-Output "story`t$($storyMd.Replace((Get-Location).Path + [IO.Path]::DirectorySeparatorChar, ''))`t$(Get-GitHash $storyMd)"
+          $found = $true
+        }
+        foreach ($kind in @('chapters', 'turns')) {
+          $kindDir = Join-Path $storyDir.FullName $kind
+          if (Test-Path -LiteralPath $kindDir) {
+            foreach ($file in Get-ChildItem -LiteralPath $kindDir -Filter '*.md' -File) {
+              $rel = $file.FullName.Replace((Get-Location).Path + [IO.Path]::DirectorySeparatorChar, '')
+              $label = if ($kind -eq 'chapters') { 'chapter' } else { 'turn' }
+              Write-Output "$label`t$rel`t$(Get-GitHash $file.FullName)"
+              $found = $true
+            }
+          }
+        }
+      }
+    }
+    if (-not $found) { Write-Output 'No stories, chapters, or turns found.' }
     exit 0
   }
   $spec = $CliArgs[1]
+  if ($spec -match '^[0-9a-fA-F]{7,40}$') {
+    $resolved = $null
+    $blobPath = $null
+    $mainBlob = (& git rev-parse --verify "$spec^{blob}" 2>$null)
+    if ($LASTEXITCODE -eq 0 -and $mainBlob) {
+      $resolved = $mainBlob.Trim()
+      $record = (& git rev-list --objects --all | Where-Object { $_.StartsWith($resolved) } | Select-Object -First 1)
+      if ($record) { $blobPath = ($record -split '\s+', 2)[1] }
+    }
+    if (-not $resolved -and (Test-Path -LiteralPath 'stories')) {
+      foreach ($storyDir in Get-ChildItem -LiteralPath 'stories' -Directory) {
+        $sgit = Join-Path $storyDir.FullName '.git'
+        if (Test-Path -LiteralPath $sgit) {
+          $candidate = (& git --git-dir=$sgit --work-tree=$storyDir.FullName rev-parse --verify "$spec^{blob}" 2>$null)
+          if ($LASTEXITCODE -eq 0 -and $candidate) {
+            $resolved = $candidate.Trim()
+            $record = (& git --git-dir=$sgit --work-tree=$storyDir.FullName rev-list --objects --all | Where-Object { $_.StartsWith($resolved) } | Select-Object -First 1)
+            if ($record) { $blobPath = (Join-Path $storyDir.FullName (($record -split '\s+', 2)[1])) }
+            break
+          }
+        }
+      }
+    }
+    if ($resolved) {
+      Write-Output "blob`t$($blobPath ?? $resolved)`t$resolved"
+      exit 0
+    }
+    throw "Blob SHA-1 not found: $spec"
+  }
   if (Test-Path -LiteralPath $spec) {
     Write-Output (Get-GitHash $spec)
     exit 0
@@ -2815,8 +2963,17 @@ if ($cmd -eq 'gen' -or $cmd -eq 'generate') {
   $startIdx = 2
   $knownSubs = @('text', 'markdown', 'md', 'html', 'image', 'img', 'icon', 'illustration', 'illus', 'scene', 'turn', 'info', 'model')
   if ($knownSubs -notcontains $sub) {
-    $sub = 'auto'
-    $startIdx = 1
+    $autoOptions = @('--out', '--size', '--format', '--seed', '--title', '--frontmatter', '--no-art', '--story', '--illustrate', '--chapter', '--location', '--words')
+    $hasAutoOption = $false
+    foreach ($arg in $CliArgs) {
+      if ($autoOptions -contains $arg) { $hasAutoOption = $true; break }
+    }
+    if ($hasAutoOption) {
+      $sub = 'auto'
+      $startIdx = 1
+    } else {
+      throw "Unknown gen mode: $sub`nRun: snape gen --help"
+    }
   }
   if ($sub -eq 'info' -or $sub -eq 'model') {
     $st = if ($CliArgs.Length -ge 3) { $CliArgs[2] } else { '' }

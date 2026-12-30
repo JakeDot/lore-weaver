@@ -1,0 +1,433 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Snape CLI User Guide</title>
+  <style>
+    :root {
+      --ink: #172033;
+      --muted: #5d6678;
+      --blue: #2457d6;
+      --pale-blue: #edf3ff;
+      --line: #dce2ec;
+      --paper: #ffffff;
+      --code: #111827;
+    }
+    * { box-sizing: border-box; }
+    html { font-size: 15px; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: #eef1f6;
+      font-family: Arial, Helvetica, sans-serif;
+      line-height: 1.55;
+    }
+    .page {
+      width: 210mm;
+      min-height: 297mm;
+      margin: 12mm auto;
+      padding: 18mm 18mm 16mm;
+      background: var(--paper);
+      box-shadow: 0 8px 30px rgba(23, 32, 51, .12);
+    }
+    .cover {
+      display: flex;
+      min-height: 261mm;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .eyebrow {
+      color: var(--blue);
+      font-size: .78rem;
+      font-weight: 700;
+      letter-spacing: .14em;
+      text-transform: uppercase;
+    }
+    h1, h2, h3 { margin-top: 0; line-height: 1.12; }
+    h1 { max-width: 150mm; margin: 12mm 0 6mm; font-size: 42pt; letter-spacing: -.04em; }
+    h2 { margin: 0 0 5mm; font-size: 24pt; letter-spacing: -.02em; }
+    h3 { margin: 6mm 0 2mm; font-size: 13pt; }
+    h2, h3 { break-after: avoid-page; page-break-after: avoid; }
+    p { margin: 0 0 3mm; orphans: 3; widows: 3; }
+    ul, ol { margin: 2mm 0 4mm 5mm; padding-left: 4mm; }
+    li { margin: 1mm 0; orphans: 3; widows: 3; }
+    .subtitle { max-width: 145mm; color: var(--muted); font-size: 16pt; }
+    .cover-rule { width: 38mm; height: 2mm; margin: 8mm 0; background: var(--blue); }
+    .meta { display: grid; grid-template-columns: 35mm 1fr; gap: 2mm 5mm; max-width: 145mm; }
+    .meta strong { color: var(--blue); }
+    .section { break-before: auto; }
+    .cover { break-after: page; page-break-after: always; }
+    .intro-grid, .command-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 5mm;
+    }
+    .card {
+      break-inside: avoid;
+      border: 1px solid var(--line);
+      border-radius: 3mm;
+      padding: 4mm;
+      background: #fff;
+    }
+    .card h3 { margin-top: 0; }
+    .callout {
+      break-inside: avoid;
+      margin: 5mm 0;
+      padding: 4mm 5mm;
+      border-left: 3mm solid var(--blue);
+      background: var(--pale-blue);
+    }
+    code {
+      font-family: "Courier New", monospace;
+      font-size: .92em;
+      color: #1b3b7a;
+    }
+    pre {
+      break-inside: avoid;
+      margin: 3mm 0 5mm;
+      padding: 4mm;
+      overflow: hidden;
+      border-radius: 2mm;
+      background: var(--code);
+      color: #f8fafc;
+      font-family: "Courier New", monospace;
+      font-size: 9pt;
+      line-height: 1.55;
+      white-space: pre-wrap;
+    }
+    pre code { color: inherit; font-size: inherit; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 3mm 0 5mm;
+      font-size: 9.2pt;
+    }
+    tr { break-inside: avoid; page-break-inside: avoid; }
+    th, td {
+      border-bottom: 1px solid var(--line);
+      padding: 2.2mm 2mm;
+      text-align: left;
+      vertical-align: top;
+    }
+    th { color: var(--blue); background: #f7f9fc; }
+    td code { white-space: nowrap; }
+    .toc a { color: var(--ink); text-decoration: none; }
+    .toc ol { list-style: none; margin-left: 0; padding-left: 0; }
+    .toc li {
+      display: flex;
+      justify-content: space-between;
+      border-bottom: 1px dotted var(--line);
+      padding: 2mm 0;
+    }
+    .footer {
+      margin-top: 8mm;
+      padding-top: 3mm;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 8.5pt;
+    }
+    @media print {
+      @page { size: A4; margin: 0; }
+      body { background: #fff; }
+      p, li { orphans: 3; widows: 3; }
+      .section { break-before: auto; page-break-before: auto; }
+      h2, h3, tr, pre, .card, .callout {
+        break-inside: avoid-page;
+        page-break-inside: avoid;
+      }
+      .page {
+        width: 210mm;
+        min-height: 0;
+        margin: 0;
+        box-shadow: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <section class="cover">
+      <div>
+        <div class="eyebrow">Folio &amp; Canon</div>
+        <h1>Snape CLI User Guide</h1>
+        <div class="cover-rule"></div>
+        <p class="subtitle">Create, inspect, generate, version, and synchronize Lore Weaver stories from the command line.</p>
+      </div>
+      <div class="meta">
+        <strong>Script</strong><span><code>scripts/snape.sh</code></span>
+        <strong>Platforms</strong><span>Linux, macOS, Windows CMD, and PowerShell 5.1+</span>
+        <strong>Core model</strong><span>Offline N-Gram Markov text and procedural PNG/SVG artwork</span>
+        <strong>Version</strong><span>SHA-1 aware guide, December 2026</span>
+      </div>
+    </section>
+  </main>
+
+  <main class="page section">
+    <div class="eyebrow">Before you start</div>
+    <h2>Installation</h2>
+    <div class="intro-grid">
+      <div class="card">
+        <h3>Linux / macOS</h3>
+        <p>Make the script executable and install a persistent shell alias:</p>
+        <pre><code>chmod +x scripts/snape.sh
+./scripts/snape.sh install
+source ~/.bashrc   # or ~/.zshrc</code></pre>
+        <p>Run commands as <code>snape …</code>. You may also invoke the script directly.</p>
+      </div>
+      <div class="card">
+        <h3>Windows</h3>
+        <p>Download <code>snape.cmd</code> from the application CLI panel, then run it in Command Prompt or PowerShell.</p>
+        <pre><code>snape.cmd help
+snape.cmd ls
+snape.cmd gen model</code></pre>
+      </div>
+    </div>
+    <div class="callout">
+      <strong>Requirements:</strong> Git is required for story repositories and SHA-1 operations. Bash is required for the Unix script. All text and artwork generation is local and does not require an API key.
+    </div>
+
+    <h3>Where to run it</h3>
+    <p>Run Snape from a Lore Weaver repository or from inside a cloned story directory. Story-wide commands usually work from the site repository; a single-story directory may be detected automatically.</p>
+    <pre><code># Site repository: multiple stories under stories/
+snape ls
+snape tree my-novel
+
+# Inside a cloned story directory
+snape status
+snape log
+snape commit "Polish the opening"</code></pre>
+
+    <h3>Quick start</h3>
+    <ol>
+      <li>Create a story: <code>snape new story moon-garden "The Moon Garden"</code></li>
+      <li>Add a chapter: <code>snape new chapter moon-garden 1 "Arrival"</code></li>
+      <li>Add a turn: <code>snape new turn moon-garden 1 "The Green Door" --chapter 1</code></li>
+      <li>Inspect it: <code>snape tree moon-garden</code></li>
+      <li>Save and publish: <code>snape commit moon-garden "Draft opening" && snape sync "Publish opening"</code></li>
+    </ol>
+  </main>
+
+  <main class="page section">
+    <div class="eyebrow">Command reference</div>
+    <h2>Story lifecycle</h2>
+    <table>
+      <thead><tr><th>Command</th><th>Purpose</th></tr></thead>
+      <tbody>
+        <tr><td><code>snape clone &lt;url-or-slug&gt; [dir]</code></td><td>Clone a story repository, an explicit Git URL, or a Lore Weaver story slug.</td></tr>
+        <tr><td><code>snape init [slug|--all]</code></td><td>Initialize one story or every story in a <code>stories/</code> directory as a local Git repository.</td></tr>
+        <tr><td><code>snape ls</code></td><td>List stories, chapter/turn/asset counts, and short story hashes.</td></tr>
+        <tr><td><code>snape tree &lt;slug&gt;</code></td><td>Show the story structure, chapter links, turns, assets, and 12-character hashes.</td></tr>
+        <tr><td><code>snape new story &lt;slug&gt; "&lt;title&gt;"</code></td><td>Create <code>STORY.md</code>, <code>meta.json</code>, a first turn, directories, and an initial story commit.</td></tr>
+        <tr><td><code>snape new chapter &lt;slug&gt; &lt;n&gt; "&lt;title&gt;"</code></td><td>Create a chapter Markdown file and commit it.</td></tr>
+        <tr><td><code>snape new turn &lt;slug&gt; &lt;n&gt; "&lt;title&gt;" [--chapter n]</code></td><td>Create turn Markdown, optionally linking it to a chapter.</td></tr>
+        <tr><td><code>snape attach &lt;slug&gt; &lt;file&gt; [--turn n] [--chapter n]</code></td><td>Copy an asset into <code>assets/</code>, update illustration metadata, and commit.</td></tr>
+      </tbody>
+    </table>
+
+    <h3>Creating a new story</h3>
+    <pre><code>snape new story moon-garden "The Moon Garden"
+# Creates stories/moon-garden/
+#   STORY.md
+#   meta.json
+#   chapters/
+#   turns/turn-01-opening.md
+#   assets/
+# Git repository + initial commit</code></pre>
+
+    <h3>Adding chapters and turns</h3>
+    <pre><code>snape new chapter moon-garden 1 "The Green Door"
+snape new turn moon-garden 1 "Arrival" --chapter 1
+snape new turn moon-garden 2 "The Glass Library" --chapter 1</code></pre>
+    <p>Turn and chapter numbers are padded to two digits in generated filenames. The title is converted to a URL-safe slug.</p>
+
+    <h3>Attaching artwork</h3>
+    <pre><code>snape attach moon-garden ./cover.png
+snape attach moon-garden ./door.png --turn 1
+snape attach moon-garden ./map.png --chapter 1</code></pre>
+    <p>The asset is copied to <code>assets/</code>. Linking it adds or replaces <code>illustration</code> and <code>illustrationCaption</code> frontmatter fields on the target turn or chapter.</p>
+  </main>
+
+  <main class="page section">
+    <div class="eyebrow">Content integrity</div>
+    <h2>Versioning and hashes</h2>
+
+    <h3>Check status and history</h3>
+    <table>
+      <thead><tr><th>Command</th><th>Purpose</th></tr></thead>
+      <tbody>
+        <tr><td><code>snape status [slug]</code></td><td>Show the story or site working-tree status.</td></tr>
+        <tr><td><code>snape log [slug]</code></td><td>Show commit history for a story or the site repository.</td></tr>
+        <tr><td><code>snape commit [slug] [message]</code></td><td>Commit pending changes. Defaults to a standard update message.</td></tr>
+        <tr><td><code>snape savepoint &lt;slug&gt; &lt;tag&gt; [message]</code></td><td>Create an annotated Git save-point tag named <code>slug/tag</code>.</td></tr>
+        <tr><td><code>snape &lt;git-command&gt; [args]</code></td><td>Pass a command directly to Git.</td></tr>
+        <tr><td><code>snape sync [message]</code></td><td>Commit story changes, push <code>main</code>, push tags, and print the synced HEAD.</td></tr>
+      </tbody>
+    </table>
+
+    <pre><code>snape status moon-garden
+snape log moon-garden
+snape savepoint moon-garden revised-opening "Revised opening scene"
+snape sync "Publish revised opening"</code></pre>
+
+    <h3>Hash lookup</h3>
+    <p><code>snape hash</code> discovers repository content without requiring a filename or SHA-1. It prints tab-separated <code>type / path / SHA-1</code> rows for stories, chapters, and turns.</p>
+    <pre><code>snape hash
+# story    stories/moon-garden/STORY.md  6d1aeff9...
+# chapter  stories/moon-garden/chapters/chapter-01-the-green-door.md  e3ebb...
+# turn     stories/moon-garden/turns/turn-01-arrival.md  548380d...</code></pre>
+
+    <table>
+      <thead><tr><th>Input</th><th>Behavior</th></tr></thead>
+      <tbody>
+        <tr><td>No argument</td><td>Lists stories, chapters, and turns found in the current workspace.</td></tr>
+        <tr><td><code>&lt;path&gt;</code></td><td>Returns the Git blob SHA-1 for that file.</td></tr>
+        <tr><td><code>&lt;story-slug&gt;</code></td><td>Returns the <code>STORY.md</code> blob hash.</td></tr>
+        <tr><td><code>&lt;story-slug&gt;/&lt;part&gt;</code></td><td>Resolves a story path, turn, chapter, or asset prefix.</td></tr>
+        <tr><td>7–40 hex characters</td><td>Treats the value as a SHA-1 blob prefix and resolves it to a full SHA-1 plus path.</td></tr>
+      </tbody>
+    </table>
+    <pre><code>snape hash README.md
+snape hash moon-garden
+snape hash moon-garden/arrival
+snape hash 6d1aeff9c7bc</code></pre>
+  </main>
+
+  <main class="page section">
+    <div class="eyebrow">Offline generation</div>
+    <h2>Text and artwork</h2>
+    <p>The local engine builds vocabulary from <code>stories/</code>, current <code>STORY.md</code> data, and a built-in fictional corpus. It is designed for fast drafts, layouts, placeholders, and deterministic experiments.</p>
+
+    <h3>Generation modes</h3>
+    <table>
+      <thead><tr><th>Mode</th><th>Example</th></tr></thead>
+      <tbody>
+        <tr><td><code>text</code></td><td><code>snape gen text "A lighthouse in a storm" --words 120 --out scene.txt</code></td></tr>
+        <tr><td><code>markdown</code> / <code>md</code></td><td><code>snape gen md "An alchemist's ledger" --frontmatter --out ledger.md</code></td></tr>
+        <tr><td><code>html</code></td><td><code>snape gen html "The glass library" --title "Library" --out library.html</code></td></tr>
+        <tr><td><code>icon</code></td><td><code>snape gen icon "A silver key" --size 96 --format svg --out key.svg</code></td></tr>
+        <tr><td><code>illustration</code> / <code>image</code></td><td><code>snape gen illustration "A moonlit observatory" --size 320x180 --format png --out moon.png</code></td></tr>
+        <tr><td><code>turn</code></td><td><code>snape gen turn moon-garden 3 "The Observatory" --chapter 1 --illustrate --words 180</code></td></tr>
+        <tr><td><code>model</code> / <code>info</code></td><td><code>snape model</code> or <code>snape gen info</code></td></tr>
+      </tbody>
+    </table>
+
+    <h3>Shared options</h3>
+    <table>
+      <thead><tr><th>Option</th><th>Meaning</th></tr></thead>
+      <tbody>
+        <tr><td><code>--out &lt;path&gt;</code></td><td>Write the result to a file. Text output may print to the terminal if omitted.</td></tr>
+        <tr><td><code>--words &lt;n&gt;</code></td><td>Approximate word count for text, Markdown, HTML, and generated turns.</td></tr>
+        <tr><td><code>--title "&lt;text&gt;"</code></td><td>Set a document or turn title.</td></tr>
+        <tr><td><code>--seed &lt;n&gt;</code></td><td>Use a deterministic seed for repeatable text and procedural artwork.</td></tr>
+        <tr><td><code>--story &lt;slug&gt;</code></td><td>Prioritize that story’s Markdown and text files for corpus training.</td></tr>
+        <tr><td><code>--frontmatter</code></td><td>Include YAML frontmatter in generated Markdown.</td></tr>
+        <tr><td><code>--no-art</code></td><td>Omit embedded SVG artwork from HTML output.</td></tr>
+        <tr><td><code>--size &lt;n|WxH&gt;</code></td><td>Set icon or illustration dimensions, such as <code>96</code> or <code>320x180</code>.</td></tr>
+        <tr><td><code>--format &lt;png|svg&gt;</code></td><td>Select artwork format.</td></tr>
+      </tbody>
+    </table>
+
+    <div class="callout">
+      <strong>Determinism:</strong> Add <code>--seed 1234</code> to reproduce a generation. Without a seed, text and procedural artwork use randomized output.
+    </div>
+  </main>
+
+  <main class="page section">
+    <div class="eyebrow">Practical recipes</div>
+    <h2>Common workflows</h2>
+
+    <div class="card">
+      <h3>Start and organize a manuscript</h3>
+      <pre><code>snape new story north-star "Under the North Star"
+snape new chapter north-star 1 "The Crossing"
+snape new turn north-star 1 "Departure" --chapter 1
+snape new turn north-star 2 "Ice Harbor" --chapter 1
+snape tree north-star</code></pre>
+    </div>
+
+    <div class="card" style="margin-top:5mm">
+      <h3>Draft a turn, add art, and save it</h3>
+      <pre><code>snape gen turn north-star 3 "The Observatory" \
+  --chapter 1 --location "High Observatory" \
+  --illustrate --words 180 --seed 42
+
+snape savepoint north-star first-draft "First complete chapter"
+snape status north-star</code></pre>
+    </div>
+
+    <div class="card" style="margin-top:5mm">
+      <h3>Generate an offline export</h3>
+      <pre><code>snape gen markdown "A summary of the North Star voyage" \
+  --title "Voyage Summary" --frontmatter \
+  --story north-star --words 250 --out north-star.md
+
+snape gen html "The crossing from the lighthouse" \
+  --title "The Crossing" --out crossing.html</code></pre>
+    </div>
+
+    <div class="card" style="margin-top:5mm">
+      <h3>Attach and link an existing illustration</h3>
+      <pre><code>snape attach north-star ./art/observatory.png --turn 3
+snape attach north-star ./art/map.png --chapter 1
+snape tree north-star</code></pre>
+    </div>
+
+    <h3>Sync safely</h3>
+    <ol>
+      <li>Review changes with <code>snape status</code>.</li>
+      <li>Inspect history with <code>snape log</code>.</li>
+      <li>Create an annotated savepoint before a major rewrite.</li>
+      <li>Commit with a descriptive message.</li>
+      <li>Run <code>snape sync "Describe the update"</code> to push changes and tags.</li>
+    </ol>
+  </main>
+
+  <main class="page section">
+    <div class="eyebrow">Operations</div>
+    <h2>Troubleshooting</h2>
+    <table>
+      <thead><tr><th>Problem</th><th>Check / solution</th></tr></thead>
+      <tbody>
+        <tr><td><code>Permission denied</code></td><td>Run <code>chmod +x scripts/snape.sh</code> or invoke through <code>bash scripts/snape.sh …</code>.</td></tr>
+        <tr><td><code>snape: command not found</code></td><td>Run <code>./scripts/snape.sh install</code>, then source your shell profile or reopen the terminal.</td></tr>
+        <tr><td><code>Git is required</code></td><td>Install Git and confirm <code>git --version</code> works in the terminal.</td></tr>
+        <tr><td>No stories found</td><td>Run from the Lore Weaver site root, or create one with <code>snape new story …</code>.</td></tr>
+        <tr><td>Story object not found</td><td>Verify the slug and directory with <code>snape ls</code>. Slugs are lowercase and hyphenated.</td></tr>
+        <tr><td>Blob SHA-1 not found</td><td>Use 7–40 hexadecimal characters from <code>snape hash</code>; ensure the blob is present in the repository.</td></tr>
+        <tr><td>Unknown gen mode</td><td>Use a listed mode or <code>snape gen --help</code>. Valid modes: text, markdown, html, icon, illustration, turn, info/model.</td></tr>
+        <tr><td><code>Prompt is required</code></td><td>Pass text in quotes: <code>snape gen text "Your prompt"</code>.</td></tr>
+        <tr><td>Git push fails</td><td>Confirm <code>origin</code>, branch <code>main</code>, credentials, and remote permissions. Run <code>git status</code> and <code>git remote -v</code>.</td></tr>
+      </tbody>
+    </table>
+
+    <h3>Recommended terminal setup</h3>
+    <pre><code># Unix: make the script available as snape
+chmod +x scripts/snape.sh
+./scripts/snape.sh install
+source ~/.bashrc  # or source ~/.zshrc
+
+# Inspect and verify
+snape help
+snape model
+snape ls
+snape status</code></pre>
+
+    <h3>Git model</h3>
+    <p>Snape maintains story content as Markdown, JSON, and asset files. It uses per-story Git repositories when available and can also work against the parent Lore Weaver repository. Generated files and edits are committed with descriptive messages; savepoints are annotated tags.</p>
+
+    <div class="callout">
+      <strong>Tip:</strong> Prefer <code>snape commit</code> or <code>snape sync</code> for story-aware commits. Direct Git passthrough is available when you need advanced Git operations.
+    </div>
+
+    <h3>Full help</h3>
+    <pre><code>snape help
+snape gen --help
+snape gen model</code></pre>
+
+    <div class="footer">
+      Folio &amp; Canon · Snape CLI · Generated from <code>scripts/snape.sh</code>
+    </div>
+  </main>
+</body>
+</html>
