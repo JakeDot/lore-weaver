@@ -1,13 +1,14 @@
 import crypto from 'crypto';
 import express from 'express';
 import { extractBearerToken } from './auth.ts';
-import type { VerifiedUser } from './auth.ts';
+import type { GoogleIdentity, VerifiedUser } from './auth.ts';
 import { registerDatabaseRoutes } from './dbRoutes.ts';
 import { registerGitRoutes } from './git/gitHttpRoutes.ts';
 import { parseAndValidateImagePayload } from './mediaUtils.ts';
 import { getDefaultMongoStore } from './mongoStore.ts';
 import type { DataStore } from './mongoStore.ts';
 import { withManagedSkillInstructions } from './aiSkills.ts';
+import { verifyGoogleIdentityToken } from './googleAuth.ts';
 import { ConcurrencyLimiter, FixedWindowRateLimiter } from './rateLimit.ts';
 import {
   advanceNarrative,
@@ -69,6 +70,11 @@ export interface ApiHandlers {
 export interface ApiAppOptions {
   store?: DataStore;
   verifyToken?: (token: string) => Promise<VerifiedUser>;
+  googleClientId?: string;
+  verifyGoogleIdentityToken?: (
+    credential: string,
+    clientId: string,
+  ) => Promise<GoogleIdentity>;
   standardRateLimiter?: FixedWindowRateLimiter;
   heavyRateLimiter?: FixedWindowRateLimiter;
   ipRateLimiter?: FixedWindowRateLimiter;
@@ -147,6 +153,10 @@ function classifyAiError(err: unknown): {
 export function createApiApp(options: ApiAppOptions = {}): express.Express {
   const app = express();
   const store = options.store ?? getDefaultMongoStore();
+  const googleClientId =
+    options.googleClientId ?? (process.env.GOOGLE_CLIENT_ID || '').trim();
+  const verifyGoogleCredential =
+    options.verifyGoogleIdentityToken ?? verifyGoogleIdentityToken;
   const getSkillAwareModelConfig = async (
     req: express.Request,
     modelConfig?: Partial<ModelConfig>,
@@ -348,6 +358,7 @@ export function createApiApp(options: ApiAppOptions = {}): express.Express {
     res.json({
       hasServerApiKey: Boolean(process.env.GEMINI_API_KEY),
       databaseConfigured: store.isConfigured(),
+      googleClientId,
       availableModels: discovered.models.map((m) => m.id),
       models: discovered.models,
       source: discovered.source,
@@ -362,6 +373,8 @@ export function createApiApp(options: ApiAppOptions = {}): express.Express {
     optionalAuth,
     requireAuth,
     applyRateLimits,
+    googleClientId,
+    verifyGoogleIdentityToken: verifyGoogleCredential,
   });
 
   registerGitRoutes(app, {

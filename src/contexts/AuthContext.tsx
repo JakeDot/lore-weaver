@@ -79,6 +79,7 @@ export interface PublishShareInput {
 
 interface AuthContextValue {
   databaseConfigured: boolean;
+  googleClientId: string;
   user: AuthUser | null;
   isAdmin: boolean;
   authReady: boolean;
@@ -88,6 +89,7 @@ interface AuthContextValue {
   settingsLoaded: boolean;
   syncError: string | null;
   signInWithEmail: (email: string, password: string) => Promise<void>;
+  signInWithGoogle: (credential: string) => Promise<void>;
   registerWithEmail: (email: string, password: string, username?: string) => Promise<void>;
   signOutUser: () => Promise<void>;
   updateUserSettings: (patch: UserSettingsPatch) => Promise<void>;
@@ -233,6 +235,7 @@ function sanitizeStoryForServer(story: StoryProject): StoryProject {
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [databaseConfigured, setDatabaseConfigured] = useState(false);
+  const [googleClientId, setGoogleClientId] = useState('');
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [isSigningIn, setIsSigningIn] = useState(false);
@@ -247,9 +250,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         const res = await fetch('/api/config');
         if (res.ok) {
-          const data = (await res.json()) as { databaseConfigured?: boolean };
+          const data = (await res.json()) as {
+            databaseConfigured?: boolean;
+            googleClientId?: string;
+          };
           if (active) {
             setDatabaseConfigured(Boolean(data.databaseConfigured));
+            setGoogleClientId(
+              typeof data.googleClientId === 'string' ? data.googleClientId.trim() : '',
+            );
           }
         }
       } catch {
@@ -300,6 +309,34 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     },
     [databaseConfigured, applyAuthSession],
+  );
+
+  const signInWithGoogle = useCallback(
+    async (credential: string) => {
+      setAuthError(null);
+      if (!databaseConfigured) {
+        setAuthError(DB_UNCONFIGURED_MSG);
+        return;
+      }
+      if (!googleClientId) {
+        setAuthError('Google sign-in is not configured on the server.');
+        return;
+      }
+      setIsSigningIn(true);
+      try {
+        const data = await apiRequest<{
+          token: string;
+          user: AuthUser;
+          settings: UserSettings;
+        }>('POST', '/api/auth/google', { credential });
+        applyAuthSession(data.token, data.user, data.settings);
+      } catch (err) {
+        setAuthError(formatReadableError(err));
+      } finally {
+        setIsSigningIn(false);
+      }
+    },
+    [databaseConfigured, googleClientId, applyAuthSession],
   );
 
   const registerWithEmail = useCallback(
@@ -1217,6 +1254,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     <AuthContext.Provider
       value={{
         databaseConfigured,
+        googleClientId,
         user,
         isAdmin,
         authReady,
@@ -1226,6 +1264,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         settingsLoaded,
         syncError,
         signInWithEmail,
+        signInWithGoogle,
         registerWithEmail,
         signOutUser,
         updateUserSettings,

@@ -12,6 +12,13 @@ export interface VerifiedUser {
   emailVerified: boolean;
 }
 
+export interface GoogleIdentity {
+  subject: string;
+  email: string;
+  displayName?: string;
+  photoURL?: string;
+}
+
 export function isAdmin(user: VerifiedUser | null | undefined): boolean {
   return user?.role === 'admin';
 }

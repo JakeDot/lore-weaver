@@ -15,7 +15,7 @@ import type {
 } from '../src/types/story.ts';
 import { isValidReactionKey } from '../src/utils/reactions.ts';
 import { EMAIL_RE, extractBearerToken, isAdmin, normalizeEmail, VALID_ID_RE } from './auth.ts';
-import type { VerifiedUser } from './auth.ts';
+import type { GoogleIdentity, VerifiedUser } from './auth.ts';
 import { MEDIA_ID_RE, parseAndValidateImagePayload } from './mediaUtils.ts';
 import type { DataStore, MediaKind, UserSettingsPatch } from './mongoStore.ts';
 import { validateAiSkills } from './aiSkills.ts';
@@ -90,9 +90,24 @@ export function registerDatabaseRoutes(
     optionalAuth: express.RequestHandler;
     requireAuth: express.RequestHandler;
     applyRateLimits: (heavy: boolean) => express.RequestHandler;
+    googleClientId: string;
+    verifyGoogleIdentityToken: (
+      credential: string,
+      clientId: string,
+    ) => Promise<GoogleIdentity>;
   },
 ) {
-  const { store, jsonSmall, jsonSnapshot, jsonBinary, optionalAuth, requireAuth, applyRateLimits } = deps;
+  const {
+    store,
+    jsonSmall,
+    jsonSnapshot,
+    jsonBinary,
+    optionalAuth,
+    requireAuth,
+    applyRateLimits,
+    googleClientId,
+    verifyGoogleIdentityToken,
+  } = deps;
 
   const requireAdmin: express.RequestHandler = (req, res, next) => {
     requireAuth(req, res, () => {
@@ -149,6 +164,35 @@ export function registerDatabaseRoutes(
       return res.json(result);
     } catch (err) {
       return sendErr(res, req, err, 'Unable to sign in.');
+    }
+  });
+
+  app.post('/api/auth/google', applyRateLimits(false), jsonSmall, async (req, res) => {
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Invalid request body.', code: 'invalid_request', requestId: getRequestId(req) });
+    }
+    const credential =
+      typeof req.body.credential === 'string' ? req.body.credential.trim() : '';
+    if (!credential || credential.length > 16_000) {
+      return res.status(400).json({
+        error: 'A valid Google sign-in credential is required.',
+        code: 'invalid_google_credential',
+        requestId: getRequestId(req),
+      });
+    }
+    if (!googleClientId) {
+      return res.status(503).json({
+        error: 'Google sign-in is not configured on the server.',
+        code: 'google_sign_in_unconfigured',
+        requestId: getRequestId(req),
+      });
+    }
+
+    try {
+      const identity = await verifyGoogleIdentityToken(credential, googleClientId);
+      return res.json(await store.signInWithGoogle(identity));
+    } catch (err) {
+      return sendErr(res, req, err, 'Unable to sign in with Google.');
     }
   });
 

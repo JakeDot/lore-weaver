@@ -45,7 +45,7 @@ import {
   VALID_ID_RE,
   verifyPassword,
 } from './auth.ts';
-import type { VerifiedUser } from './auth.ts';
+import type { GoogleIdentity, VerifiedUser } from './auth.ts';
 
 export interface StoredUserSettings {
   uid: string;
@@ -131,7 +131,8 @@ interface UserDoc {
   username?: string;
   photoURL?: string;
   role?: UserRole;
-  passwordHash: string;
+  passwordHash?: string;
+  googleSub?: string;
   preferredModel: string;
   thinkingLevel: ModelThinkingLevel;
   preferredVoice: TtsVoiceName;
@@ -390,6 +391,9 @@ export interface DataStore {
     email: string;
     password: string;
   }) => Promise<{ token: string; user: VerifiedUser; settings: StoredUserSettings }>;
+  signInWithGoogle: (
+    identity: GoogleIdentity,
+  ) => Promise<{ token: string; user: VerifiedUser; settings: StoredUserSettings }>;
   logoutToken: (token: string) => Promise<void>;
   verifySessionToken: (token: string) => Promise<VerifiedUser>;
   getUserWithSettings: (
@@ -627,6 +631,7 @@ export class MongoDataStore implements DataStore {
         const db = client.db(this.dbName);
         await Promise.all([
           db.collection<UserDoc>('users').createIndex({ email: 1 }, { unique: true }),
+          db.collection<UserDoc>('users').createIndex({ googleSub: 1 }, { unique: true, sparse: true }),
           db
             .collection<SessionDoc>('sessions')
             .createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
@@ -745,7 +750,7 @@ export class MongoDataStore implements DataStore {
     const normalizedEmail = normalizeEmail(input.email);
     const lookupVariants = getEmailLookupVariants(normalizedEmail);
     const doc = await users.findOne({ email: { $in: lookupVariants } });
-    if (!doc || !verifyPassword(input.password, doc.passwordHash)) {
+    if (!doc?.passwordHash || !verifyPassword(input.password, doc.passwordHash)) {
       throw makeAuthError('Invalid email or password.', 401, 'invalid_credentials');
     }
 
@@ -758,6 +763,119 @@ export class MongoDataStore implements DataStore {
     });
 
     return { token, user: toPublicUser(doc), settings: toPublicSettings(doc) };
+  }
+
+  async signInWithGoogle(identity: GoogleIdentity) {
+    const db = await this.ensureDb();
+    const users = this.col<UserDoc>(db, 'users');
+    const sessions = this.col<SessionDoc>(db, 'sessions');
+    const email = normalizeEmail(identity.email);
+    const emailVariants = getEmailLookupVariants(email);
+
+    let user = await users.findOne({ googleSub: { $eq: identity.subject } });
+    if (!user) {
+      user = await users.findOne({ email: { $in: emailVariants } });
+    }
+
+    if (user) {
+      if (user.googleSub && user.googleSub !== identity.subject) {
+        throw makeAuthError(
+          'This email is already linked to a different Google account.',
+          409,
+          'google_account_conflict',
+        );
+      }
+
+      const setFields: Record<string, unknown> = {
+        googleSub: identity.subject,
+        updatedAt: new Date(),
+      };
+      if (user.googleSub === identity.subject && user.email !== email) {
+        setFields.email = email;
+      }
+      if (!user.photoURL && identity.photoURL) {
+        setFields.photoURL = identity.photoURL;
+      }
+      if (!user.username && !user.displayName && identity.displayName) {
+        setFields.displayName = identity.displayName;
+      }
+
+      try {
+        user =
+          (await users.findOneAndUpdate(
+            { _id: { $eq: user._id } },
+            { $set: setFields },
+            { returnDocument: 'after' },
+          )) ?? user;
+      } catch (err) {
+        if ((err as { code?: number })?.code === 11000) {
+          throw makeAuthError('This Google account email is already in use.', 409, 'email_taken');
+        }
+        throw err;
+      }
+    } else {
+      const now = new Date();
+      const newUser: UserDoc = {
+        _id: generateId('u'),
+        email,
+        displayName: identity.displayName || email.split('@')[0] || 'Author',
+        photoURL: identity.photoURL,
+        googleSub: identity.subject,
+        role: 'user',
+        preferredModel: 'gemini-4-hydrogen',
+        thinkingLevel: 'HIGH',
+        preferredVoice: 'Charon',
+        autoPlayNarration: false,
+        allowedModels: [],
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      try {
+        await users.insertOne(stripUndefined(newUser));
+        user = newUser;
+      } catch (err) {
+        if ((err as { code?: number })?.code !== 11000) throw err;
+        const competingUser = await users.findOne({
+          $or: [
+            { googleSub: { $eq: identity.subject } },
+            { email: { $in: emailVariants } },
+          ],
+        });
+        if (!competingUser) throw err;
+        if (competingUser.googleSub && competingUser.googleSub !== identity.subject) {
+          throw makeAuthError(
+            'This email is already linked to a different Google account.',
+            409,
+            'google_account_conflict',
+          );
+        }
+        user =
+          (await users.findOneAndUpdate(
+            { _id: { $eq: competingUser._id } },
+            {
+              $set: {
+                googleSub: identity.subject,
+                updatedAt: new Date(),
+                ...(!competingUser.photoURL && identity.photoURL
+                  ? { photoURL: identity.photoURL }
+                  : {}),
+              },
+            },
+            { returnDocument: 'after' },
+          )) ?? competingUser;
+      }
+    }
+
+    const token = generateSessionToken();
+    await sessions.insertOne({
+      _id: hashSessionToken(token),
+      uid: user._id,
+      createdAt: new Date(),
+      expiresAt: getSessionExpiresAt(),
+    });
+
+    return { token, user: toPublicUser(user), settings: toPublicSettings(user) };
   }
 
   async logoutToken(token: string): Promise<void> {

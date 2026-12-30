@@ -15,8 +15,7 @@ function isPlainObject(val: unknown): val is Record<string, unknown> {
 }
 
 /**
- * Recursively removes `undefined` fields so Firestore never rejects writes with
- * "Unsupported field value: undefined", while preserving Firestore FieldValue / Timestamp objects.
+ * Recursively removes `undefined` values from API sync payloads before JSON serialization.
  */
 export function stripUndefinedDeep<T>(value: T): T {
   if (Array.isArray(value)) {

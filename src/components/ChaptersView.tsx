@@ -778,8 +778,8 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                             `Chapter ${String(chapter.chapterNumber).padStart(2, '0')}`,
                           )
                         }
-                        aria-label={`Save chapter ${chapter.chapterNumber} to Firestore`}
-                        title="Save chapter to Firestore & browser storage"
+                        aria-label={`Save chapter ${chapter.chapterNumber} to your account`}
+                        title="Save chapter to your account & browser storage"
                         className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#4B5563] dark:text-[#CBD5E1] hover:text-[#1D4ED8] dark:hover:text-[#93C5FD] border border-neutral-200 dark:border-[#263042] hover:bg-[#F8FAFC] dark:hover:bg-[#1E293B] hover:border-[#BFDBFE] dark:hover:border-[#3B82F6]/70 disabled:opacity-50 rounded-md transition-colors whitespace-nowrap shrink-0"
                       >
                         <Save className="w-3.5 h-3.5" />
@@ -790,7 +790,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                         disabled={chTurns.length === 0}
                         onClick={() => onShareChapter(chapter, chTurns)}
                         aria-label={`Share chapter ${chapter.chapterNumber}`}
-                        title="Share chapter via Firestore link"
+                        title="Share chapter via a public link"
                         className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#4B5563] dark:text-[#CBD5E1] hover:text-[#1D4ED8] dark:hover:text-[#93C5FD] border border-neutral-200 dark:border-[#263042] hover:bg-[#F8FAFC] dark:hover:bg-[#1E293B] hover:border-[#BFDBFE] dark:hover:border-[#3B82F6]/70 disabled:opacity-40 rounded-md transition-colors whitespace-nowrap shrink-0"
                       >
                         <Share2 className="w-3.5 h-3.5" />

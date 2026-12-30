@@ -303,7 +303,7 @@ export function buildCuratedShowcaseWorks(
 }
 
 /**
- * Merges Firestore public works, local library stories, and curated showcase works
+ * Merges remote public works, local library stories, and curated showcase works
  * while strictly EXCLUDING every story whose `isPrivate === true`.
  */
 export function buildMergedPublicStoryIndex(params: {

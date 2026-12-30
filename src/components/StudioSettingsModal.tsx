@@ -236,8 +236,8 @@ export const StudioSettingsModal: React.FC<StudioSettingsModalProps> = ({
                 </p>
                 <p className="text-xs text-[#6B7280] dark:text-[#94A3B8] mt-0.5">
                   {user
-                    ? 'Changes persist across sessions and devices in Firestore.'
-                    : 'Sign in with Google OAuth to sync preferences and stories across devices.'}
+                    ? 'Changes persist across sessions and devices with your account.'
+                    : 'Sign in to sync preferences and stories across devices.'}
                 </p>
               </div>
             </div>

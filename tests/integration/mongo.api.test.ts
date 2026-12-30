@@ -43,8 +43,10 @@ function createMemoryDataStore(): DataStore & {
       email: string;
       displayName: string;
       username?: string;
+      photoURL?: string;
       role: UserRole;
-      passwordHash: string;
+      passwordHash?: string;
+      googleSubject?: string;
       createdAtMs: number;
       settings: StoredUserSettings;
       personalSkills?: AiSkill[];
@@ -186,12 +188,70 @@ function createMemoryDataStore(): DataStore & {
         settings,
       };
     },
+    async signInWithGoogle(identity) {
+      const normalized = normalizeEmail(identity.email);
+      const matchedKey = getEmailLookupVariants(normalized).find((v) => usersByEmail.has(v));
+      let uid = matchedKey ? usersByEmail.get(matchedKey) : undefined;
+      let record = uid ? users.get(uid) : undefined;
+      if (record?.googleSubject && record.googleSubject !== identity.subject) {
+        throw makeAuthError('Google account conflict', 409, 'google_account_conflict');
+      }
+      if (!record) {
+        const newUid = `u-${users.size + 1}`;
+        uid = newUid;
+        const displayName = identity.displayName || normalized.split('@')[0] || 'Author';
+        const settings: StoredUserSettings = {
+          uid: newUid,
+          email: normalized,
+          displayName,
+          photoURL: identity.photoURL,
+          role: 'user',
+          preferredModel: 'gemini-4-hydrogen',
+          thinkingLevel: 'HIGH',
+          preferredVoice: 'Charon',
+          autoPlayNarration: false,
+          allowedModels: [],
+        };
+        record = {
+          uid: newUid,
+          email: normalized,
+          displayName,
+          photoURL: identity.photoURL,
+          role: 'user',
+          googleSubject: identity.subject,
+          createdAtMs: Date.now(),
+          settings,
+        };
+        users.set(newUid, record);
+        usersByEmail.set(normalized, newUid);
+      } else {
+        record.googleSubject = identity.subject;
+      }
+      if (!record) {
+        throw new Error('Google sign-in did not produce a user record.');
+      }
+      const token = generateSessionToken();
+      sessions.set(hashSessionToken(token), record.uid);
+      return {
+        token,
+        user: {
+          uid: record.uid,
+          email: record.email,
+          displayName: record.displayName,
+          username: record.username,
+          photoURL: record.photoURL,
+          role: record.role,
+          emailVerified: true,
+        },
+        settings: record.settings,
+      };
+    },
     async loginUser({ email, password }) {
       const normalized = normalizeEmail(email);
       const matchedKey = getEmailLookupVariants(normalized).find((v) => usersByEmail.has(v));
       const uid = matchedKey ? usersByEmail.get(matchedKey) : undefined;
       const record = uid ? users.get(uid) : undefined;
-      if (!record || !verifyPassword(password, record.passwordHash)) {
+      if (!record || !record.passwordHash || !verifyPassword(password, record.passwordHash)) {
         throw makeAuthError('Invalid email or password.', 401, 'invalid_credentials');
       }
       const token = generateSessionToken();
@@ -625,6 +685,21 @@ describe('server MongoDB API routes, password hashing, and RBAC', () => {
     await store.seedAdmin(adminEmail, adminPassword);
     const app = createApiApp({
       store,
+      googleClientId: 'test-google-client.apps.googleusercontent.com',
+      verifyGoogleIdentityToken: async (credential, clientId) => {
+        if (
+          credential !== 'valid-test-credential' ||
+          clientId !== 'test-google-client.apps.googleusercontent.com'
+        ) {
+          throw makeAuthError('Invalid Google credential', 401, 'invalid_google_credential');
+        }
+        return {
+          subject: 'google-subject-skills-test',
+          email: 'google-author@example.com',
+          displayName: 'Google Author',
+          photoURL: 'https://example.com/avatar.png',
+        };
+      },
       handlers: {
         deduceUniverseAndCast: async (input, modelConfig) => {
           lastSkillAwareConfig = modelConfig;
@@ -667,14 +742,59 @@ describe('server MongoDB API routes, password hashing, and RBAC', () => {
   it('reports databaseConfigured: true on /api/config and enforces auth on private routes', async () => {
     const configRes = await fetch(`${baseUrl}/api/config`);
     expect(configRes.status).toBe(200);
-    const config = (await configRes.json()) as { databaseConfigured: boolean };
+    const config = (await configRes.json()) as {
+      databaseConfigured: boolean;
+      googleClientId: string;
+    };
     expect(config.databaseConfigured).toBe(true);
+    expect(config.googleClientId).toBe('test-google-client.apps.googleusercontent.com');
 
     const storiesUnauth = await fetch(`${baseUrl}/api/stories`);
     expect(storiesUnauth.status).toBe(401);
 
     const adminUnauth = await fetch(`${baseUrl}/api/admin/stories`);
     expect(adminUnauth.status).toBe(401);
+  });
+
+  it('creates and reuses passwordless accounts through verified Google sign-in', async () => {
+    const signIn = () =>
+      fetch(`${baseUrl}/api/auth/google`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ credential: 'valid-test-credential' }),
+      });
+
+    const invalidResponse = await fetch(`${baseUrl}/api/auth/google`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ credential: 'invalid-test-credential' }),
+    });
+    expect(invalidResponse.status).toBe(401);
+
+    const firstResponse = await signIn();
+    expect(firstResponse.status).toBe(200);
+    const first = (await firstResponse.json()) as {
+      token: string;
+      user: { uid: string; email: string };
+    };
+    expect(first.user.email).toBe('google-author@example.com');
+
+    const secondResponse = await signIn();
+    expect(secondResponse.status).toBe(200);
+    const second = (await secondResponse.json()) as {
+      user: { uid: string };
+    };
+    expect(second.user.uid).toBe(first.user.uid);
+
+    const passwordLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'google-author@example.com',
+        password: 'any-password-here',
+      }),
+    });
+    expect(passwordLogin.status).toBe(401);
   });
 
   it('keeps personal skills private and restricts system skill management to admins', async () => {

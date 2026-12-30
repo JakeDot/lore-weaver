@@ -1,6 +1,6 @@
 # Lore Weaver
 
-**Lore Weaver** is a full-stack interactive storytelling studio, continuity ledger, and real-time collaborative writing platform for canon-aware fiction and original worldbuilding. Built with React 19, TypeScript, Vite 8, Tailwind CSS v4, Express, WebSockets (`ws`), Firebase Auth/Firestore, and `@google/genai`, it tracks characters, inventories, locations, timelines, and canonical rules across branching scenes.
+**Lore Weaver** is a full-stack interactive storytelling studio, continuity ledger, and real-time collaborative writing platform for canon-aware fiction and original worldbuilding. Built with React 19, TypeScript, Vite 8, Tailwind CSS v4, Express, MongoDB, Google OAuth, WebSockets (`ws`), and `@google/genai`, it tracks characters, inventories, locations, timelines, and canonical rules across branching scenes.
 
 ---
 
@@ -56,7 +56,7 @@ Capture named snapshots of turns, cast, chapters, and Cross-Index state; restore
 ![Save Points & Exports](docs/screenshots/save-points.png)
 
 ### 10. Studio Settings & Custom Account Handle
-Centralized Studio Settings behind the gear icon for narrative Gemini model selection, reasoning thinking level, Text-to-Speech narrator voice, and automatic playback on ready—paired with a compact icon-only Account button for freely chooseable author/reader usernames and Google OAuth cloud sync.
+Centralized Studio Settings behind the gear icon for narrative Gemini model selection, reasoning thinking level, Text-to-Speech narrator voice, and automatic playback on ready—paired with a compact icon-only Account button for freely chooseable author/reader usernames and Google OAuth or email/password account sync.
 
 ![Studio Settings](docs/screenshots/studio-settings.png)
 
@@ -65,11 +65,11 @@ Centralized Studio Settings behind the gear icon for narrative Gemini model sele
 ## Core Functionality
 
 - **Landing Page & Public Story Index with Private Story Exclusion**:
-  - Default entry view showcases indexed public stories while strictly excluding any manuscript with `isPrivate: true` at both the UI query/filter layer (`filterPublicStories`, `buildMergedPublicStoryIndex`) and Firestore security rules (`/publicStories/{publicId}`).
+  - Default entry view showcases indexed public stories while strictly excluding any manuscript with `isPrivate: true` in the UI and server-side public story APIs.
 - **3-Way Display Toggle & Hovering Overlay Menu (`StoryFloatingBar`)**:
   - Switch seamlessly between **Current Scene**, **Chapters**, and **Full Story** in both the Reader and Studio Workspace, supported by a collapsible translucent floating action bar.
 - **Freely Chooseable Account Username & Icon-Only Account Button**:
-  - Customize a public pen name / reader handle whether browsing locally or synced to Firestore via Google OAuth, accessed via a clean icon-only button in `TopNav`.
+  - Customize a public pen name / reader handle whether browsing locally or signed in, accessed via a clean icon-only button in `TopNav`.
 - **AO3-Style Tagging Taxonomy (`ao3Tags.ts`, `StoryTagsModal`)**:
   - Full structured metadata supporting `Rating`, `Archive Warnings`, `Categories`, `Fandoms`, `Relationships` (`/` romantic and `&` platonic conventions), `Characters` (with one-click cast sync), and `Additional Tags`.
 - **Hierarchical Comments & Anonymous Kudos (`CommentsSection`, `commentsTree.ts`, `communityStore.ts`)**:
@@ -79,11 +79,11 @@ Centralized Studio Settings behind the gear icon for narrative Gemini model sele
   - Create public or private named collections, add or remove stories from index cards or the hovering bar, and subscribe to public stories to track newly added scenes/chapters—synced to `/users/{uid}/collections` and `/users/{uid}/subscriptions`.
 - **Dual Per-Story Links (Share vs. Collaborate)**:
   - **Read-Only Share Link (`/?share=<shareId>`)**: Share full manuscripts, individual chapters, or single scenes via `ShareModal` and `SharedWorkView`, backed by `/sharedWorks/{shareId}`. Readers can inspect prose and cast read-only or fork/import a local copy.
-  - **Real-Time Collaboration Link (`/?collab=<collabId>`)**: Invite verified co-authors via `CollaborationModal` into a synchronized room backed by Firestore (`/collaborations/{collabId}` + `/collaborations/{collabId}/members/{uid}`) and a low-latency WebSocket presence hub (`/ws/collab`).
+  - **Real-Time Collaboration Link (`/?collab=<collabId>`)**: Invite co-authors via `CollaborationModal` into a MongoDB-backed synchronized room with a low-latency WebSocket presence hub (`/ws/collab`).
 - **Turn Search & Instant Jump (`StoryTurnSearchBar`)**:
   - Filter scenes by scene number (`#2`, `scene 02`, `2`), scene/chapter title, keyword, or character dropdown, highlight matches inline, and jump straight to any scene card.
 - **Persistent Multi-Story Library & Cloud Sync (`AuthContext`, `cloudSanitize`)**:
-  - Works offline-first via `localStorage` (`folio-canon-stories-v1`) and automatically synchronizes user settings and stories to Firestore on Google OAuth sign-in, while safely stripping inline base64 images so Firestore document limits are respected.
+  - Works offline-first via `localStorage` (`folio-canon-stories-v1`) and synchronizes user settings and stories with the server API when signed in, while stripping inline base64 images to keep API payloads bounded.
 - **Pre-Computed Narrative Audio & Auto-Play (`useNarrativeSpeech`, `TtsPlayerBar`)**:
   - Background pre-computation of scene narration via `gemini-3.8-flash-lite-tts` with configurable voices (`Charon`, `Kore`, `Fenrir`, `Puck`, `Zephyr`), seekable timeline, optional auto-play on readiness, and WAV download.
 - **Dictaquill Speech-to-Text (`DictaquillButton`)**:
@@ -95,10 +95,9 @@ Centralized Studio Settings behind the gear icon for narrative Gemini model sele
 
 ## Security & Secret Hygiene
 
-- **Zero Tracked API Keys**: Client Firebase settings are loaded via Vite environment variables (`VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID`, etc.) in `src/firebase.ts` with graceful fallback to unconfigured/local-first mode when credentials are absent or rotated.
-- **Gitignore Protection**: `.env*` (except `.env.example`) and `firebase-applet-config.json` are excluded via `.gitignore`; only safe template placeholders (`.env.example`, `firebase-applet-config.example.json`) belong in version control.
-- **Google Cloud API Key Restrictions**: Browser Firebase Web API keys should always be restricted by **HTTP referrers** and limited solely to Firebase Authentication (`Identity Toolkit API`) and `Cloud Firestore API`—never unrestricted and never granted access to `Generative Language API` (which remains strictly server-side in `server/storyAgent.ts` via `process.env.GEMINI_API_KEY`).
-- **Firestore Security Rules (`firestore.rules`)**: Enforces default deny-all, `email_verified == true`, strict schema allowlists (`hasAll` / `hasOnly`), immutable ownership keys, server timestamp checks, and collaborator membership enforcement.
+- **Server-Side Secrets**: Gemini credentials, MongoDB connection strings, and optional administrator bootstrap credentials are configured through server environment variables; browser code never receives them. Google ID tokens are verified server-side against the configured OAuth client ID, and OAuth-created accounts have no password hash.
+- **Environment Hygiene**: `.env*` files are ignored except for the placeholder `.env.example`; never commit real credentials.
+- **Server-Side Authorization**: Account data is accessed through authenticated Express APIs, with ownership checks and admin-only routes enforced by the server.
 - **Automated Build Gate**: `tests/unit/securityHygiene.test.ts` runs on every `npm test` / `npm run build` to fail immediately if any `AIza...` key pattern ever appears in tracked files.
 
 ---
@@ -113,7 +112,6 @@ Latest verified run via `npm run docs:update`: **24/24 test files passed (39/39 
 | --- | ---: | --- |
 | `tests/integration/collab.ws.test.ts` | 1 | Passed |
 | `tests/integration/community.ui.test.tsx` | 4 | Passed |
-| `tests/integration/firestore.rules.test.ts` | 4 | Passed |
 | `tests/integration/server.api.test.ts` | 4 | Passed |
 | `tests/integration/ui.components.test.tsx` | 2 | Passed |
 | `tests/unit/ao3Tags.test.ts` | 6 | Passed |
@@ -129,7 +127,8 @@ Latest verified run via `npm run docs:update`: **24/24 test files passed (39/39 
 ## Backend API & WebSocket Endpoints
 
 - `GET /api/health` — Server liveness check (`{ ok: true }`).
-- `GET /api/config` & `GET /api/models` — Available Gemini narrative models and server key readiness boolean (never exposes raw secrets).
+- `GET /api/config` & `GET /api/models` — Available Gemini narrative models, server key readiness, and the public Google OAuth client ID.
+- `POST /api/auth/google` — Verifies a Google ID token and creates or signs in to the matching account without storing a password.
 - `POST /api/story/deduce-universe` — Generates opening world, cast dossiers, and initial Cross-Index ledger.
 - `POST /api/story/deduce-character` — Canon-aware profile synthesis for a single character.
 - `POST /api/story/advance` — Generates next narrative scene, state updates, and branching choices.
@@ -146,7 +145,7 @@ Latest verified run via `npm run docs:update`: **24/24 test files passed (39/39 
 
 - **Frontend**: React 19, TypeScript, Vite 8, Tailwind CSS v4, `lucide-react`, `jspdf`
 - **Backend**: Node.js, Express 4, `ws`, `tsx`, `@google/genai`
-- **Auth & Persistence**: Firebase Authentication (Google OAuth) & Cloud Firestore
+- **Auth & Persistence**: Google OAuth and email/password sessions, authenticated Express APIs, and MongoDB
 - **Testing & Docs Automation**: Vitest 5, Testing Library (`@testing-library/react`, `@testing-library/jest-dom`), `jsdom`, Playwright (`playwright-core`)
 
 ---
@@ -158,16 +157,16 @@ Latest verified run via `npm run docs:update`: **24/24 test files passed (39/39 
 ├── server/
 │   ├── apiApp.ts                        # Modular Express API router & JSON error middleware
 │   ├── collabHub.ts                     # Real-time WebSocket collaboration hub (/ws/collab)
+│   ├── mongoStore.ts                    # MongoDB persistence for accounts, stories, and sharing
 │   └── storyAgent.ts                    # Gemini generation, audits, rewrites, WAV TTS, STT
 ├── src/
 │   ├── App.tsx                          # Studio orchestrator, multi-story state, Share & Collab routes
-│   ├── firebase.ts                      # Env-driven Firebase initialization with safe local fallback
-│   ├── contexts/AuthContext.tsx         # Google OAuth, cloud sync, SharedWork & Collaboration CRUD
+│   ├── contexts/AuthContext.tsx         # Account sessions, server sync, SharedWork & Collaboration CRUD
 │   ├── hooks/
 │   │   ├── useCollabRoom.ts             # WebSocket live participant presence & activity hook
 │   │   └── useNarrativeSpeech.ts        # Pre-computed scene/chapter narration & auto-play hook
 │   ├── utils/
-│   │   ├── cloudSanitize.ts             # Firestore undefined/image stripping helpers
+│   │   ├── cloudSanitize.ts             # API sync payload and image-data sanitization
 │   │   ├── htmlExport.ts                # Scene, chapter, and full-book HTML exporters
 │   │   ├── pdfExport.ts                 # Scene, chapter, and full-book PDF generators
 │   │   ├── storyLinks.ts                # Canonical ?share= and ?collab= URL builders/parsers
@@ -175,7 +174,7 @@ Latest verified run via `npm run docs:update`: **24/24 test files passed (39/39 
 │   └── components/                      # Workspace views, search bar, settings, Share & Collaboration modals
 ├── tests/
 │   ├── unit/                            # Pure logic & security hygiene unit tests
-│   └── integration/                     # HTTP API, WS hub, Firestore rules, and React UI integration tests
+│   └── integration/                     # HTTP API, WS hub, and React UI integration tests
 ├── scripts/
 │   └── update-readme.ts                 # Automated Playwright screenshot capture & README generator
 └── docs/
@@ -194,7 +193,7 @@ Latest verified run via `npm run docs:update`: **24/24 test files passed (39/39 
    ```bash
    cp .env.example .env.local
    ```
-   Provide your server-side `GEMINI_API_KEY` plus your referrer-restricted Firebase Web SDK `VITE_FIREBASE_*` variables.
+   Provide `GEMINI_API_KEY` and, when enabling accounts and cloud sync, `MONGODB_URI`. To enable Google sign-in, create an OAuth 2.0 Web client in Google Cloud, add the app's origin to its authorized JavaScript origins, and set `GOOGLE_CLIENT_ID` to that client ID. Optional admin bootstrap credentials are `ADMIN_EMAIL` and `ADMIN_PASSWORD`.
 3. **Run development server** (port `3000`):
    ```bash
    npm run dev

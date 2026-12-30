@@ -760,7 +760,7 @@ export default function App() {
           return { stories: mergedList, activeId: nextActiveId };
         });
       } catch {
-        // Handled by AuthContext syncError / handleFirestoreError
+        // Handled by AuthContext syncError / server API error handling
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -788,7 +788,7 @@ export default function App() {
         localStorage.setItem(LIBRARY_STORAGE_KEY, JSON.stringify(library.stories));
         localStorage.setItem(ACTIVE_STORY_ID_KEY, library.activeId);
       } catch {
-        // Ignore local quota fallback; proceed to Firestore when signed in
+        // Ignore local quota fallback; proceed to server sync when signed in
       }
 
       if (!user) {
@@ -805,7 +805,7 @@ export default function App() {
         return {
           ok: true,
           location: 'cloud',
-          message: `${label} persisted to Firestore & browser.`,
+          message: `${label} synced to your account & browser.`,
         };
       } catch (err) {
         return {
@@ -2041,7 +2041,7 @@ export default function App() {
           ),
         );
       } catch {
-        // Local kudo state already persisted seamlessly if remote work isn't seeded in Firestore
+        // Local kudo state already persisted seamlessly if the remote work is not seeded
       }
     }
   };
