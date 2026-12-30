@@ -217,12 +217,15 @@ interface PlaygroundTurnDoc {
   storyId: string;
   turnNumber: number;
   turn: StoryTurn;
+  storyOwnerUid?: string;
   authorUid?: string;
   createdAtMs: number;
 }
 
 interface PlaygroundCounterDoc {
   _id: string;
+  storyId?: string;
+  storyOwnerUid?: string;
   nextTurnNumber: number;
 }
 
@@ -547,7 +550,7 @@ export interface DataStore {
 
   listPublicStories: () => Promise<PublicStoryWork[]>;
   getPublicStory: (publicId: string) => Promise<PublicStoryWork | null>;
-  addPlaygroundTurn: (
+  addOpenStoryTurn: (
     publicId: string,
     user: VerifiedUser | null,
     payload: {
@@ -1548,16 +1551,30 @@ export class MongoDataStore implements DataStore {
     return story;
   }
 
-  private async hydratePublicStory(db: Db, doc: PublicStoryDoc): Promise<PublicStoryWork> {
+  private async hydratePublicStory(
+    db: Db,
+    doc: PublicStoryDoc,
+    postedTurns?: StoryTurn[],
+  ): Promise<PublicStoryWork> {
     const story = toPublicStoryWork(doc);
-    if (!story.isPlayground) return story;
+    const additionalTurns =
+      postedTurns ??
+      (await this.col<PlaygroundTurnDoc>(db, 'playgroundTurns')
+        .find({ storyId: { $eq: story.id } })
+        .sort({ turnNumber: 1 })
+        .toArray())
+        .filter(
+          (turnDoc) =>
+            story.isPlayground || turnDoc.storyOwnerUid === story.ownerUid,
+        )
+        .map((turnDoc) => turnDoc.turn);
+    if (additionalTurns.length === 0) return story;
 
-    const turnDocs = await this.col<PlaygroundTurnDoc>(db, 'playgroundTurns')
-      .find({ storyId: { $eq: story.id } })
-      .sort({ turnNumber: 1 })
-      .toArray();
-    const postedTurns = turnDocs.map((turnDoc) => turnDoc.turn);
-    const turns = [...story.turns, ...postedTurns].sort(
+    const turnsById = new Map(story.turns.map((turn) => [turn.id, turn]));
+    for (const turn of additionalTurns) {
+      turnsById.set(turn.id, turn);
+    }
+    const turns = [...turnsById.values()].sort(
       (left, right) => left.turnNumber - right.turnNumber,
     );
     return {
@@ -1602,8 +1619,30 @@ export class MongoDataStore implements DataStore {
       .sort({ updatedAtMs: -1 })
       .limit(199)
       .toArray();
-    const stories = await Promise.all(docs.map((doc) => this.hydratePublicStory(db, doc)));
-    stories.push(await this.hydratePublicStory(db, playgroundDoc));
+    const allDocs = [...docs, playgroundDoc];
+    const turnDocs = await this.col<PlaygroundTurnDoc>(db, 'playgroundTurns')
+      .find({ storyId: { $in: allDocs.map((doc) => doc._id) } })
+      .sort({ turnNumber: 1 })
+      .toArray();
+    const docsById = new Map(allDocs.map((doc) => [doc._id, doc]));
+    const turnsByStory = new Map<string, StoryTurn[]>();
+    for (const turnDoc of turnDocs) {
+      const storyDoc = docsById.get(turnDoc.storyId);
+      if (
+        !storyDoc ||
+        (!storyDoc.isPlayground && turnDoc.storyOwnerUid !== storyDoc.ownerUid)
+      ) {
+        continue;
+      }
+      const storyTurns = turnsByStory.get(turnDoc.storyId) ?? [];
+      storyTurns.push(turnDoc.turn);
+      turnsByStory.set(turnDoc.storyId, storyTurns);
+    }
+    const stories = await Promise.all(
+      allDocs.map((doc) =>
+        this.hydratePublicStory(db, doc, turnsByStory.get(doc._id) ?? []),
+      ),
+    );
     return stories.sort((left, right) => right.updatedAtMs - left.updatedAtMs);
   }
 
@@ -1617,7 +1656,7 @@ export class MongoDataStore implements DataStore {
     return doc ? this.hydratePublicStory(db, doc) : null;
   }
 
-  async addPlaygroundTurn(
+  async addOpenStoryTurn(
     publicId: string,
     user: VerifiedUser | null,
     payload: {
@@ -1627,20 +1666,56 @@ export class MongoDataStore implements DataStore {
       ipAddress: string;
     },
   ): Promise<PublicStoryWork | null> {
-    if (publicId !== PLAYGROUND_STORY_ID) return null;
+    if (!VALID_ID_RE.test(publicId)) return null;
     const sceneTitle = payload.sceneTitle.trim().slice(0, 100) || 'A New Turn';
     const body = payload.body.trim();
     if (!body || body.length > 5000) return null;
 
     const db = await this.ensureDb();
-    await this.ensurePlaygroundStory(db);
-    const counter = await this.col<PlaygroundCounterDoc>(db, 'playgroundCounters').findOneAndUpdate(
-      { _id: { $eq: PLAYGROUND_STORY_ID } },
+    const publicStories = this.col<PublicStoryDoc>(db, 'publicStories');
+    const storyDoc =
+      publicId === PLAYGROUND_STORY_ID
+        ? await this.ensurePlaygroundStory(db)
+        : await publicStories.findOne({
+            _id: { $eq: publicId },
+            isPrivate: { $eq: false },
+            isOpen: { $eq: true },
+          });
+    if (!storyDoc || (publicId === PLAYGROUND_STORY_ID && !storyDoc.isPlayground)) {
+      return null;
+    }
+    const story = await this.hydratePublicStory(db, storyDoc);
+    const counterCollection = this.col<PlaygroundCounterDoc>(db, 'playgroundCounters');
+    const counterId = story.isPlayground
+      ? PLAYGROUND_STORY_ID
+      : `${publicId}:${storyDoc.ownerUid}`;
+    try {
+      await counterCollection.updateOne(
+        { _id: { $eq: counterId } },
+        {
+          $setOnInsert: {
+            storyId: publicId,
+            storyOwnerUid: storyDoc.ownerUid,
+          },
+          $max: {
+            nextTurnNumber: Math.max(
+              1,
+              ...story.turns.map((turn) => turn.turnNumber),
+            ),
+          },
+        },
+        { upsert: true },
+      );
+    } catch (err) {
+      if ((err as { code?: number })?.code !== 11000) throw err;
+    }
+    const counter = await counterCollection.findOneAndUpdate(
+      { _id: { $eq: counterId } },
       { $inc: { nextTurnNumber: 1 } },
       { returnDocument: 'after' },
     );
     if (!counter) {
-      throw new Error('Unable to allocate a Playground turn number.');
+      throw new Error('Unable to allocate an open story turn number.');
     }
 
     const now = Date.now();
@@ -1656,7 +1731,7 @@ export class MongoDataStore implements DataStore {
       turnNumber: counter.nextTurnNumber,
       authorName,
       sceneTitle,
-      location: 'The Playground',
+      location: story.isPlayground ? 'The Playground' : story.setting || 'The Story',
       inStoryTime: 'Now',
       userAction: null,
       prose: body.split(/\r?\n/).map((line) => line.trim()).filter(Boolean),
@@ -1670,18 +1745,19 @@ export class MongoDataStore implements DataStore {
     await this.col<PlaygroundTurnDoc>(db, 'playgroundTurns').insertOne(
       stripUndefined({
         _id: turn.id,
-        storyId: PLAYGROUND_STORY_ID,
+        storyId: publicId,
+        storyOwnerUid: storyDoc.ownerUid,
         turnNumber: turn.turnNumber,
         turn,
         authorUid: user?.uid,
         createdAtMs: now,
       }),
     );
-    await this.col<PublicStoryDoc>(db, 'publicStories').updateOne(
-      { _id: { $eq: PLAYGROUND_STORY_ID } },
+    await publicStories.updateOne(
+      { _id: { $eq: publicId } },
       { $max: { updatedAtMs: now, updatedAt: new Date(now) } },
     );
-    return this.getPublicStory(PLAYGROUND_STORY_ID);
+    return this.getPublicStory(publicId);
   }
 
   async syncPublicStory(
@@ -1712,6 +1788,18 @@ export class MongoDataStore implements DataStore {
       await col.deleteOne(filter);
       return null;
     }
+    if (!existing) {
+      await Promise.all([
+        this.col<PlaygroundTurnDoc>(db, 'playgroundTurns').deleteMany({
+          storyId: { $eq: publicId },
+          storyOwnerUid: { $ne: user.uid },
+        }),
+        this.col<PlaygroundCounterDoc>(db, 'playgroundCounters').deleteMany({
+          storyId: { $eq: publicId },
+          storyOwnerUid: { $ne: user.uid },
+        }),
+      ]);
+    }
 
     const now = new Date();
     // Preserve original owner/author when an admin edits someone else's public story
@@ -1727,6 +1815,7 @@ export class MongoDataStore implements DataStore {
       ownerUid: preservedOwnerUid,
       authorName: preservedAuthorName,
       isPrivate: false,
+      isOpen: story.isOpen === true,
       kudosCount: existing?.kudosCount ?? 0,
       megaKudosCount: existing?.megaKudosCount ?? 0,
       reactionCounts: existing?.reactionCounts ?? {},
@@ -1765,6 +1854,15 @@ export class MongoDataStore implements DataStore {
           storyId: { $eq: publicId },
         }),
         this.col<ReactionDoc>(db, 'publicStoryReactions').deleteMany({
+          storyId: { $eq: publicId },
+        }),
+        this.col<PlaygroundTurnDoc>(db, 'playgroundTurns').deleteMany({
+          storyId: { $eq: publicId },
+        }),
+        this.col<PlaygroundCounterDoc>(db, 'playgroundCounters').deleteOne({
+          _id: { $eq: publicId },
+        }),
+        this.col<PlaygroundCounterDoc>(db, 'playgroundCounters').deleteMany({
           storyId: { $eq: publicId },
         }),
       ]);

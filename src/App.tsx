@@ -201,6 +201,7 @@ function normalizeProject(raw: StoryProject, usedIds?: Set<string>): StoryProjec
     chapters: raw.chapters ?? [],
     savePoints: raw.savePoints ?? [],
     isPrivate: raw.isPrivate === true,
+    isOpen: raw.isPrivate !== true && raw.isOpen === true,
     tags: normalizeStoryTags(raw.tags, raw),
     updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
   };
@@ -332,7 +333,7 @@ export default function App() {
     pushCollaborationUpdate,
     listPublicStories,
     fetchPublicStory,
-    addPlaygroundTurn,
+    addOpenStoryTurn,
     syncPublicStoryListing,
     deletePublicStory,
     listStoryComments,
@@ -1927,7 +1928,7 @@ export default function App() {
 
   const handleSaveTagsAndVisibility = (
     storyId: string,
-    updates: { isPrivate: boolean; tags: StoryTags },
+    updates: { isPrivate: boolean; isOpen: boolean; tags: StoryTags },
   ) => {
     const targetStory = library.stories.find((s) => s.id === storyId);
     if (!targetStory) return;
@@ -1935,6 +1936,7 @@ export default function App() {
     const updatedStory: StoryProject = {
       ...targetStory,
       isPrivate: updates.isPrivate,
+      isOpen: updates.isOpen,
       tags: normalizeStoryTags(updates.tags, targetStory),
       publicStoryId,
       updatedAt: Date.now(),
@@ -2118,11 +2120,11 @@ export default function App() {
     }));
   };
 
-  const handlePostPlaygroundTurn = async (
+  const handlePostOpenStoryTurn = async (
     publicId: string,
     payload: { sceneTitle: string; body: string; password?: string },
   ) => {
-    const updatedStory = await addPlaygroundTurn(publicId, payload);
+    const updatedStory = await addOpenStoryTurn(publicId, payload);
     setCloudPublicStories((prev) =>
       prev.some((story) => story.id === publicId)
         ? prev.map((story) => (story.id === publicId ? updatedStory : story))
@@ -2607,7 +2609,7 @@ export default function App() {
               onQuickCreateCollection={handleQuickCreateCollection}
               onBackToIndex={handleExitPublicStory}
               onGiveKudo={handleGiveStoryKudo}
-              onPostTurn={handlePostPlaygroundTurn}
+              onPostTurn={handlePostOpenStoryTurn}
               onAddComment={handleAddStoryComment}
               onDeleteComment={handleDeleteStoryComment}
               reactions={remoteReactionsByStory[activePublicStory.id]}

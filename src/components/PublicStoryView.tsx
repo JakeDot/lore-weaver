@@ -507,7 +507,7 @@ export const PublicStoryView: React.FC<PublicStoryViewProps> = ({
         </div>
       </section>
 
-      {story.isPlayground && onPostTurn && (
+      {(story.isPlayground || story.isOpen) && onPostTurn && (
         <form
           onSubmit={(event) => void handlePostTurn(event)}
           className="rounded-xl border border-[#BFDBFE] dark:border-[#1E40AF]/70 bg-[#EFF6FF] dark:bg-[#172554]/40 p-5 sm:p-6 space-y-3"
@@ -518,7 +518,7 @@ export const PublicStoryView: React.FC<PublicStoryViewProps> = ({
             </h2>
             <p className="mt-1 text-xs text-[#1D4ED8] dark:text-[#93C5FD]">
               Posting as {isSignedIn ? currentReaderName || 'Reader' : 'Guest'}.
-              Turns are public and become part of the shared story.
+              Anyone can add a turn, and contributions become part of this public story.
             </p>
           </div>
           <label className="block text-xs font-medium text-[#1E3A8A] dark:text-[#BFDBFE]">

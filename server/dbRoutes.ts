@@ -684,10 +684,10 @@ export function registerDatabaseRoutes(
     jsonSmall,
     async (req, res) => {
       const publicId = String(req.params.publicId || '').trim();
-      if (publicId !== PLAYGROUND_STORY_ID) {
-        return res.status(404).json({
-          error: 'Public story not found.',
-          code: 'not_found',
+      if (!VALID_ID_RE.test(publicId)) {
+        return res.status(400).json({
+          error: 'Invalid story ID.',
+          code: 'invalid_id',
           requestId: getRequestId(req),
         });
       }
@@ -712,7 +712,7 @@ export function registerDatabaseRoutes(
       }
       try {
         const authUser = (req as RequestWithSecurity).authUser ?? null;
-        const story = await store.addPlaygroundTurn(publicId, authUser, {
+        const story = await store.addOpenStoryTurn(publicId, authUser, {
           sceneTitle,
           body: text,
           password: guestPassword,
@@ -720,14 +720,14 @@ export function registerDatabaseRoutes(
         });
         if (!story) {
           return res.status(404).json({
-            error: 'The Playground story is unavailable.',
+            error: 'This story is not open for contributions.',
             code: 'not_found',
             requestId: getRequestId(req),
           });
         }
         return res.status(201).json({ story });
       } catch (err) {
-        return sendErr(res, req, err, 'Unable to post a Playground turn.');
+        return sendErr(res, req, err, 'Unable to post an open story turn.');
       }
     },
   );

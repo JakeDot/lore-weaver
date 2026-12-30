@@ -237,6 +237,39 @@ describe('StoryWorkspace and NewStoryModal dual-link UI integration', () => {
     expect(onCollaborateStory).toHaveBeenCalledWith(story1);
   });
 
+  it('creates a story with open visibility selected', () => {
+    const onLoadProject = vi.fn();
+    render(
+      <NewStoryModal
+        isOpen
+        initialMode="custom"
+        onClose={vi.fn()}
+        onLoadProject={onLoadProject}
+        stories={[]}
+        activeStoryId=""
+        onSelectStory={vi.fn()}
+        onDeleteStory={vi.fn()}
+        onShareStory={vi.fn()}
+        onCollaborateStory={vi.fn()}
+        modelConfig={baseModelConfig}
+        onChangeModelConfig={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Initial Chapter' }));
+    fireEvent.change(screen.getByLabelText('Initial Chapter Prose'), {
+      target: { value: 'A new story begins beneath the city.' },
+    });
+    fireEvent.click(screen.getByRole('radio', { name: /Open/ }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Start Story with Initial Chapter' }),
+    );
+
+    expect(onLoadProject).toHaveBeenCalledWith(
+      expect.objectContaining({ isPrivate: false, isOpen: true }),
+    );
+  });
+
   it('imports a story from URL via NewStoryModal Import tab and opens preview in Studio', async () => {
     const importedStub = makeTwoSceneStory();
     importedStub.id = 'proj-imported-1';

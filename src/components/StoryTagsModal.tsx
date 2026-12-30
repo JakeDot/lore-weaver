@@ -15,6 +15,7 @@ import {
   Ao3Warning,
   StoryProject,
   StoryTags,
+  StoryVisibility,
 } from '../types/story';
 import {
   AO3_CATEGORIES,
@@ -30,7 +31,7 @@ interface StoryTagsModalProps {
   onClose: () => void;
   onSave: (
     storyId: string,
-    updates: { isPrivate: boolean; tags: StoryTags },
+    updates: { isPrivate: boolean; isOpen: boolean; tags: StoryTags },
   ) => void;
 }
 
@@ -180,12 +181,18 @@ export const StoryTagsModal: React.FC<StoryTagsModalProps> = ({
   onClose,
   onSave,
 }) => {
-  const [isPrivate, setIsPrivate] = useState(false);
+  const [visibility, setVisibility] = useState<StoryVisibility>('public');
   const [tags, setTags] = useState<StoryTags>(() => normalizeStoryTags(story?.tags, story ?? undefined));
 
   useEffect(() => {
     if (!isOpen || !story) return;
-    setIsPrivate(story.isPrivate === true);
+    setVisibility(
+      story.isPrivate
+        ? 'private'
+        : story.isOpen
+          ? 'open'
+          : 'public',
+    );
     setTags(normalizeStoryTags(story.tags, story));
   }, [isOpen, story]);
 
@@ -244,7 +251,8 @@ export const StoryTagsModal: React.FC<StoryTagsModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     onSave(story.id, {
-      isPrivate,
+      isPrivate: visibility === 'private',
+      isOpen: visibility === 'open',
       tags: normalizeStoryTags(tags, story),
     });
     onClose();
@@ -282,52 +290,70 @@ export const StoryTagsModal: React.FC<StoryTagsModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="overflow-y-auto overscroll-contain flex-1 min-h-0 px-6 py-5 space-y-6">
-          {/* Visibility Toggle: Public Story Index vs Private */}
+          {/* Story visibility controls */}
           <fieldset className="p-4 border border-neutral-200 dark:border-[#263042] rounded-xl bg-[#F8FAFC] dark:bg-[#161E2E] space-y-3">
             <legend className="text-xs font-semibold text-[#111827] dark:text-[#F1F5F9] px-1">
-              Index Visibility
+              Story visibility
             </legend>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => setIsPrivate(false)}
-                className={`p-3.5 text-left border rounded-lg transition-colors cursor-pointer ${
-                  !isPrivate
-                    ? 'bg-white dark:bg-[#111827] border-[#1D4ED8] dark:border-[#60A5FA] ring-1 ring-[#1D4ED8] dark:ring-[#60A5FA]'
-                    : 'bg-white/60 dark:bg-[#111827]/60 border-neutral-200 dark:border-[#263042] hover:border-neutral-300 dark:hover:border-[#475569]'
-                }`}
-              >
-                <div className="flex items-center gap-2 text-xs font-semibold text-[#111827] dark:text-[#F1F5F9]">
-                  <Eye className="w-3.5 h-3.5 text-[#1D4ED8] dark:text-[#60A5FA]" />
-                  Public · Listed in Story Index
-                </div>
-                <p className="text-[11px] text-[#4B5563] dark:text-[#CBD5E1] mt-1 leading-relaxed">
-                  Appears on the Landing Page Story Index and accepts reader kudos and comments.
-                </p>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setIsPrivate(true)}
-                className={`p-3.5 text-left border rounded-lg transition-colors cursor-pointer ${
-                  isPrivate
-                    ? 'bg-white dark:bg-[#111827] border-[#B45309] dark:border-[#D97706] ring-1 ring-[#B45309] dark:ring-[#F59E0B]'
-                    : 'bg-white/60 dark:bg-[#111827]/60 border-neutral-200 dark:border-[#263042] hover:border-neutral-300 dark:hover:border-[#475569]'
-                }`}
-              >
-                <div className="flex items-center gap-2 text-xs font-semibold text-[#111827] dark:text-[#F1F5F9]">
-                  <EyeOff className="w-3.5 h-3.5 text-[#B45309] dark:text-[#FBBF24]" />
-                  Private · Hidden from Index
-                </div>
-                <p className="text-[11px] text-[#4B5563] dark:text-[#CBD5E1] mt-1 leading-relaxed">
-                  Strictly excluded from the public Story Index and only visible in your library.
-                </p>
-              </button>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {([
+                {
+                  value: 'public',
+                  title: 'Public · Listed',
+                  description: 'Readers can browse, comment, and react; only you can add turns.',
+                  icon: Eye,
+                  selectedClass: 'border-[#1D4ED8] dark:border-[#60A5FA] ring-1 ring-[#1D4ED8] dark:ring-[#60A5FA]',
+                },
+                {
+                  value: 'open',
+                  title: 'Open · Collaborative',
+                  description: 'Anyone can add turns to this story, like the Playground.',
+                  icon: Users,
+                  selectedClass: 'border-[#15803D] dark:border-[#4ADE80] ring-1 ring-[#15803D] dark:ring-[#4ADE80]',
+                },
+                {
+                  value: 'private',
+                  title: 'Private · Hidden from Index',
+                  description: 'Only visible in your library; excluded from the public index.',
+                  icon: EyeOff,
+                  selectedClass: 'border-[#B45309] dark:border-[#F59E0B] ring-1 ring-[#B45309] dark:ring-[#F59E0B]',
+                },
+              ] as const).map(({ value, title, description, icon: Icon, selectedClass }) => (
+                <label
+                  key={value}
+                  className={`p-3.5 text-left border rounded-lg transition-colors cursor-pointer ${
+                    visibility === value
+                      ? `bg-white dark:bg-[#111827] ${selectedClass}`
+                      : 'bg-white/60 dark:bg-[#111827]/60 border-neutral-200 dark:border-[#263042] hover:border-neutral-300 dark:hover:border-[#475569]'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="story-visibility"
+                    value={value}
+                    checked={visibility === value}
+                    onChange={() => setVisibility(value)}
+                    className="sr-only"
+                  />
+                  <span className="flex items-center gap-2 text-xs font-semibold text-[#111827] dark:text-[#F1F5F9]">
+                    <Icon className="w-3.5 h-3.5 text-[#1D4ED8] dark:text-[#60A5FA]" />
+                    {title}
+                  </span>
+                  <span className="block text-[11px] text-[#4B5563] dark:text-[#CBD5E1] mt-1 leading-relaxed">
+                    {description}
+                  </span>
+                </label>
+              ))}
             </div>
-            {isPrivate && (
+            {visibility === 'private' && (
               <p className="flex items-center gap-1.5 text-[11px] font-medium text-[#92400E] dark:text-[#FCD34D]">
                 <Lock className="w-3.5 h-3.5 shrink-0" />
                 This story will be hidden from the Landing Page Story Index immediately upon saving.
+              </p>
+            )}
+            {visibility === 'open' && (
+              <p className="text-[11px] font-medium text-[#166534] dark:text-[#86EFAC]">
+                Open stories are public and accept turns from guests and signed-in readers.
               </p>
             )}
           </fieldset>
@@ -474,7 +500,11 @@ export const StoryTagsModal: React.FC<StoryTagsModalProps> = ({
           <div className="pt-4 border-t border-neutral-200 dark:border-[#263042] flex items-center justify-between gap-3">
             <span className="inline-flex items-center gap-1.5 text-xs text-[#6B7280] dark:text-[#94A3B8]">
               <Users className="w-3.5 h-3.5" />
-              {isPrivate ? 'Private manuscript' : 'Public index work'}
+              {visibility === 'private'
+                ? 'Private manuscript'
+                : visibility === 'open'
+                  ? 'Open collaborative story'
+                  : 'Public index work'}
             </span>
             <div className="flex items-center gap-2.5">
               <button

@@ -719,6 +719,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                             <span aria-hidden="true">·</span>{' '}
                             {story.tags.categories.join(', ')}
                           </p>
+                          {story.isOpen && (
+                            <p className="font-semibold text-[#15803D] dark:text-[#4ADE80]">
+                              Open story · contributions welcome
+                            </p>
+                          )}
                           <p className="font-mono text-[11px] text-[#6B7280] dark:text-[#94A3B8] tabular-nums">
                             {new Date(story.updatedAtMs).toLocaleDateString()}
                           </p>

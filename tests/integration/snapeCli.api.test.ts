@@ -54,6 +54,12 @@ describe.skipIf(process.platform === 'win32')('Snape CLI Lore Weaver API command
         if (requestPath === '/api/public-stories') {
           return send(200, { stories: [{ id: 'public-story', title: 'Test story', authorName: 'Writer' }] });
         }
+        if (requestPath === '/api/public-stories/lore-weaver-playground') {
+          return send(200, { story: { id: 'lore-weaver-playground', isPlayground: true } });
+        }
+        if (requestPath === '/api/public-stories/public-story') {
+          return send(200, { story: { id: 'public-story', isPlayground: false } });
+        }
         if (requestPath === '/api/public-stories/lore-weaver-playground/turns' && req.method === 'POST') {
           return send(201, {
             story: {
@@ -157,6 +163,15 @@ describe.skipIf(process.platform === 'win32')('Snape CLI Lore Weaver API command
       password: 'a private tripcode',
     });
     expect(requests.at(-1)?.authorization).toBeUndefined();
+    expect(requests.at(-2)?.authorization).toBeUndefined();
+
+    const requestCount = requests.length;
+    await expect(
+      run('community', 'turn', 'public-story', 'This must not be posted.'),
+    ).rejects.toMatchObject({ code: 2 });
+    expect(requests.slice(requestCount).map(({ method, path }) => ({ method, path }))).toEqual([
+      { method: 'GET', path: '/api/public-stories/public-story' },
+    ]);
 
     expect(await run('auth', 'logout')).toContain('signed out');
   });

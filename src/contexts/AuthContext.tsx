@@ -121,7 +121,7 @@ interface AuthContextValue {
   revokeCollaboration: (collabId: string) => Promise<void>;
   listPublicStories: () => Promise<PublicStoryWork[]>;
   fetchPublicStory: (publicId: string) => Promise<PublicStoryWork | null>;
-  addPlaygroundTurn: (
+  addOpenStoryTurn: (
     publicId: string,
     payload: { sceneTitle: string; body: string; password?: string },
   ) => Promise<PublicStoryWork>;
@@ -233,6 +233,7 @@ function sanitizeStoryForServer(story: StoryProject): StoryProject {
     crossIndex: stripUndefinedDeep(story.crossIndex.slice(0, 2000)),
     tags: stripTagsForCloud(story.tags, story),
     isPrivate: story.isPrivate === true,
+    isOpen: story.isPrivate !== true && story.isOpen === true,
     updatedAt: typeof story.updatedAt === 'number' ? story.updatedAt : Date.now(),
   };
 }
@@ -815,13 +816,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [databaseConfigured],
   );
 
-  const addPlaygroundTurn = useCallback(
+  const addOpenStoryTurn = useCallback(
     async (
       publicId: string,
       payload: { sceneTitle: string; body: string; password?: string },
     ): Promise<PublicStoryWork> => {
       if (!databaseConfigured) {
-        throw new Error('The Playground requires a configured Lore Weaver server.');
+        throw new Error('Open story turns require a configured Lore Weaver server.');
       }
       const data = await apiRequest<{ story: PublicStoryWork }>(
         'POST',
@@ -875,6 +876,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               prefixNote: safeStory.prefixNote,
               suffixNote: safeStory.suffixNote,
               isPrivate: false,
+              isOpen: safeStory.isOpen === true,
               tags: safeStory.tags,
               turns: safeStory.turns,
               chapters: safeStory.chapters,
@@ -1305,7 +1307,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         revokeCollaboration,
         listPublicStories,
         fetchPublicStory,
-        addPlaygroundTurn,
+        addOpenStoryTurn,
         syncPublicStoryListing,
         deletePublicStory,
         updatePublicStorySettings,

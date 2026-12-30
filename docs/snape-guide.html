@@ -224,7 +224,7 @@ snape community stories --json</code></pre>
     <table>
       <thead><tr><th>Command</th><th>Purpose</th></tr></thead>
       <tbody>
-        <tr><td><code>snape community turn &lt;id&gt; "&lt;text&gt;" [--title TITLE] [--guest] [--password PASSWORD]</code></td><td>Append a turn to the shared Playground. <code>--guest</code> skips saved CLI credentials; a guest password creates a stable, server-hashed ID.</td></tr>
+        <tr><td><code>snape community turn &lt;id&gt; "&lt;text&gt;" [--title TITLE] [--guest] [--password PASSWORD]</code></td><td>Append a turn to the shared Playground. Snape checks the target first and refuses turns on other public stories. <code>--guest</code> skips saved CLI credentials; a guest password creates a stable, server-hashed ID.</td></tr>
         <tr><td><code>snape community comments &lt;id&gt; [--json]</code></td><td>Fetch visible story comments; add <code>--target chapter|turn --id &lt;target-id&gt;</code> to filter.</td></tr>
         <tr><td><code>snape community comment &lt;id&gt; "&lt;text&gt;" [target options]</code></td><td>Post an authenticated comment to the story, a chapter, or a turn.</td></tr>
         <tr><td><code>snape community kudos &lt;id&gt; [target options]</code></td><td>Read kudos count and your status; add <code>give</code> after the story ID to give kudos.</td></tr>

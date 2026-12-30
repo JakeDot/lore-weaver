@@ -1455,6 +1455,22 @@ snape_community_turn_command() {
     printf 'Usage: snape community turn <public-story-id> <text> [--title TITLE] [--guest] [--password PASSWORD]\n' >&2
     return 2
   }
+  if [ "$force_guest" -eq 1 ]; then
+    response="$(SNAPE_FORCE_GUEST=1 snape_api_request GET "/api/public-stories/$public_id")" || return 1
+  else
+    response="$(snape_api_request GET "/api/public-stories/$public_id")" || return 1
+  fi
+  if ! printf '%s\n' "$response" | python3 -c 'import json,sys
+try:
+ story=json.load(sys.stdin).get("story")
+except json.JSONDecodeError:
+ print("Unable to verify the target story; refusing to post.",file=sys.stderr)
+ sys.exit(2)
+if not isinstance(story,dict) or story.get("isPlayground") is not True:
+ print("Refusing to post a turn: only the shared Playground accepts turns.",file=sys.stderr)
+ sys.exit(1)' ; then
+    return 2
+  fi
   payload="$(python3 -c 'import json,sys; data={"body":sys.argv[1],"sceneTitle":sys.argv[2]};
 if sys.argv[3]: data["password"]=sys.argv[3]
 print(json.dumps(data))' "$text" "$title" "$password")"
@@ -2806,6 +2822,10 @@ function Invoke-SnapeCommunity([string[]]$ArgsValue) {
     }
     $payload = @{ body = $bodyText; sceneTitle = $title }
     if ($password) { $payload.password = $password }
+    $targetStory = Invoke-SnapeApi 'GET' "/api/public-stories/$publicId" -Anonymous:$guest
+    if (-not $targetStory.story -or $targetStory.story.isPlayground -ne $true) {
+      throw 'Refusing to post a turn: only the shared Playground accepts turns.'
+    }
     $result = Invoke-SnapeApi 'POST' "/api/public-stories/$publicId/turns" $payload -Anonymous:$guest
     if ($json) { $result | ConvertTo-Json -Depth 30; return }
     $turn = $result.story.turns[-1]

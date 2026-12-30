@@ -22,6 +22,7 @@ import {
   StoryProject,
   StorySnapshot,
   StoryTurn,
+  StoryVisibility,
 } from '../types/story';
 import { createDefaultTagsForProject } from '../utils/ao3Tags';
 import { postJson } from '../utils/api';
@@ -92,7 +93,8 @@ export const NewStoryModal: React.FC<NewStoryModalProps> = ({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
-  const [createPrivate, setCreatePrivate] = useState(false);
+  const [createVisibility, setCreateVisibility] =
+    useState<StoryVisibility>('public');
 
   useEffect(() => {
     if (isOpen) {
@@ -101,6 +103,7 @@ export const NewStoryModal: React.FC<NewStoryModalProps> = ({
       setRenamingId(null);
       setRenameDraft('');
       setLibraryQuery('');
+      setCreateVisibility('public');
     }
   }, [isOpen, initialMode]);
 
@@ -308,7 +311,8 @@ export const NewStoryModal: React.FC<NewStoryModalProps> = ({
         const newProject: StoryProject = {
           ...snapshot,
           id: `proj-${now}`,
-          isPrivate: createPrivate,
+          isPrivate: createVisibility === 'private',
+          isOpen: createVisibility === 'open',
           tags: createDefaultTagsForProject(snapshot),
           savePoints: [],
           updatedAt: now,
@@ -337,7 +341,8 @@ export const NewStoryModal: React.FC<NewStoryModalProps> = ({
         const newProject: StoryProject = {
           ...data.snapshot,
           id: `proj-${Date.now()}`,
-          isPrivate: createPrivate,
+          isPrivate: createVisibility === 'private',
+          isOpen: createVisibility === 'open',
           tags: createDefaultTagsForProject(data.snapshot),
           savePoints: [],
           updatedAt: Date.now(),
@@ -375,7 +380,8 @@ export const NewStoryModal: React.FC<NewStoryModalProps> = ({
       const newProject: StoryProject = {
         ...data.snapshot,
         id: `proj-${Date.now()}`,
-        isPrivate: createPrivate,
+        isPrivate: createVisibility === 'private',
+        isOpen: createVisibility === 'open',
         tags: createDefaultTagsForProject(data.snapshot),
         savePoints: [],
         updatedAt: Date.now(),
@@ -1073,20 +1079,36 @@ export const NewStoryModal: React.FC<NewStoryModalProps> = ({
               </div>
 
               <div className="pt-4 border-t border-neutral-200 dark:border-[#263042] space-y-4">
-                <label className="flex items-start gap-2.5 p-3 border border-neutral-200 dark:border-[#263042] rounded-lg bg-[#F8FAFC] dark:bg-[#161E2E] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={createPrivate}
-                    onChange={(e) => setCreatePrivate(e.target.checked)}
-                    className="mt-0.5 accent-[#1D4ED8]"
-                  />
-                  <span className="text-xs text-[#374151] dark:text-[#CBD5E1]">
-                    <span className="font-semibold text-[#111827] dark:text-[#F1F5F9] block">
-                      Keep this story Private
-                    </span>
-                    Private manuscripts are strictly excluded from the public Landing Page Story Index. You can change visibility or add AO3 tags anytime.
-                  </span>
-                </label>
+                <fieldset className="space-y-2">
+                  <legend className="text-xs font-semibold text-[#111827] dark:text-[#F1F5F9]">
+                    Story visibility
+                  </legend>
+                  {([
+                    ['public', 'Public', 'Listed in the index; only you can add story turns.'],
+                    ['open', 'Open', 'Listed in the index; anyone can add turns.'],
+                    ['private', 'Private', 'Hidden from the public story index.'],
+                  ] as const).map(([value, label, description]) => (
+                    <label
+                      key={value}
+                      className="flex items-start gap-2.5 p-3 border border-neutral-200 dark:border-[#263042] rounded-lg bg-[#F8FAFC] dark:bg-[#161E2E] cursor-pointer"
+                    >
+                      <input
+                        type="radio"
+                        name="new-story-visibility"
+                        value={value}
+                        checked={createVisibility === value}
+                        onChange={() => setCreateVisibility(value)}
+                        className="mt-0.5 accent-[#1D4ED8]"
+                      />
+                      <span className="text-xs text-[#374151] dark:text-[#CBD5E1]">
+                        <span className="font-semibold text-[#111827] dark:text-[#F1F5F9] block">
+                          {label}
+                        </span>
+                        {description}
+                      </span>
+                    </label>
+                  ))}
+                </fieldset>
 
                 <div>
                   <h3 className="text-sm font-semibold text-[#111827] dark:text-[#F1F5F9] mb-3">

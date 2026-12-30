@@ -267,6 +267,7 @@ export function storyProjectToPublicWork(
     suffixNote: story.suffixNote,
     coverImage: story.coverImage,
     isPrivate: story.isPrivate === true,
+    isOpen: story.isPrivate !== true && story.isOpen === true,
     tags,
     turns: story.turns,
     chapters: story.chapters ?? [],

@@ -394,6 +394,7 @@ describe('Landing Page Story Index, Collections, Subscriptions, Anonymous Kudos 
       story.id,
       expect.objectContaining({
         isPrivate: true,
+        isOpen: false,
         tags: expect.objectContaining({
           rating: 'Mature',
           freeforms: expect.arrayContaining(['Hurt/Comfort']),
@@ -401,6 +402,35 @@ describe('Landing Page Story Index, Collections, Subscriptions, Anonymous Kudos 
       }),
     );
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('marks a story open for community contributions', () => {
+    const story = {
+      ...UNIVERSE_TEMPLATES[0].starterProject,
+      isPrivate: false,
+      isOpen: false,
+      tags: normalizeStoryTags(UNIVERSE_TEMPLATES[0].starterProject.tags),
+    };
+    const onSave = vi.fn();
+    render(
+      <StoryTagsModal
+        isOpen
+        story={story}
+        onClose={vi.fn()}
+        onSave={onSave}
+      />,
+    );
+
+    fireEvent.click(screen.getByText(/Open · Collaborative/i));
+    fireEvent.click(screen.getByRole('button', { name: /Save Tags & Visibility/i }));
+
+    expect(onSave).toHaveBeenCalledWith(
+      story.id,
+      expect.objectContaining({
+        isPrivate: false,
+        isOpen: true,
+      }),
+    );
   });
 
   it('renders story, chapter, and scene prefix/suffix author notes across display modes and preserves them on Branch in Studio', () => {

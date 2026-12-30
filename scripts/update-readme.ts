@@ -253,7 +253,7 @@ function buildReadmeMarkdown(metrics: VitestSuiteMetrics): string {
 All screenshots below are automatically captured from the live application using Playwright (\`npm run docs:update\`).
 
 ### 1. Landing Page, Story Index, Collections & Subscriptions
-Editorial landing experience showcasing public works indexed with AO3-style metadata (\`Rating\`, \`Archive Warnings\`, \`Category\`, \`Fandoms\`, \`Relationships\`, \`Characters\`, and \`Additional Tags\`), instant multi-facet filtering, sorting, strict exclusion of any manuscript marked \`isPrivate: true\`, and dedicated **Collections** and **Subscriptions** shelves.
+Editorial landing experience showcasing public and open works indexed with AO3-style metadata (\`Rating\`, \`Archive Warnings\`, \`Category\`, \`Fandoms\`, \`Relationships\`, \`Characters\`, and \`Additional Tags\`), instant multi-facet filtering, sorting, strict exclusion of any manuscript marked \`isPrivate: true\`, and dedicated **Collections** and **Subscriptions** shelves.
 
 ![Landing Page Story Index](docs/screenshots/landing-index.png)
 
@@ -267,8 +267,8 @@ Interactive narrative stream featuring **Current Scene / Chapters / Full Story**
 
 ![Story Workspace](docs/screenshots/story-workspace.png)
 
-### 4. AO3 Tag Taxonomy & Public/Private Visibility Modal
-Authors can toggle any story between **Public (Listed in Story Index)** and **Private (Excluded from Index)** and manage Rating, Archive Warnings, Categories, Fandoms, Relationships (\`/\` and \`&\`), Cast-synced Characters, and Additional Tags.
+### 4. AO3 Tag Taxonomy & Story Visibility
+Authors can choose **Public** (listed, author-managed turns), **Open** (listed, community-contributed turns), or **Private** (excluded from the index) and manage Rating, Archive Warnings, Categories, Fandoms, Relationships (\`/\` and \`&\`), Cast-synced Characters, and Additional Tags.
 
 ![AO3 Tagging & Visibility](docs/screenshots/ao3-tagging.png)
 
@@ -309,7 +309,7 @@ Centralized Studio Settings behind the gear icon for narrative Gemini model sele
 ## Core Functionality
 
 - **Landing Page & Public Story Index with Private Story Exclusion**:
-  - Default entry view showcases indexed public stories while strictly excluding any manuscript with \`isPrivate: true\` in the UI and server-side public story APIs.
+  - Default entry view showcases indexed public and open stories while strictly excluding any manuscript with \`isPrivate: true\` in the UI and server-side public story APIs.
 - **3-Way Display Toggle & Hovering Overlay Menu (\`StoryFloatingBar\`)**:
   - Switch seamlessly between **Current Scene**, **Chapters**, and **Full Story** in both the Reader and Studio Workspace, supported by a collapsible translucent floating action bar.
 - **Freely Chooseable Account Username & Icon-Only Account Button**:
@@ -321,9 +321,11 @@ Centralized Studio Settings behind the gear icon for narrative Gemini model sele
   - Threaded comments and sub-comments anchor to \`story\`, \`chapter\`, or \`scene\`: scene comments roll up into chapters, and chapter + scene comments roll up into the full story view.
 - **Snape CLI Community Access**:
   - Browser device-code sign-in supports Google and email/password accounts without exposing account passwords to the terminal.
-  - Discover public stories, post Playground turns as guests or signed-in users, fetch comments, and read or post target-scoped comments, kudos, and reactions. Community targets include stories, chapters, and turns (API \`scene\`); guest turns can use an optional password-backed tripcode.
+  - Discover public stories, post Playground turns as guests or signed-in users, fetch comments, and read or post target-scoped comments, kudos, and reactions. Snape preflights turn targets and refuses other public stories. Community targets include stories, chapters, and turns (API \`scene\`); guest turns can use an optional password-backed tripcode.
 - **Open Community Playground**:
   - A built-in shared story lets guests and signed-in readers append attributed turns. Posts are public, limited to 5,000 characters, and protected by the server's request rate limits.
+- **Open Stories**:
+  - Authors can mark a story Open to let guests and signed-in readers append turns while keeping it listed as a public work. Public stories remain author-managed, and private stories stay out of the index.
 - **Collections & Story Subscriptions (\`LibraryShelfView\`)**:
   - Create public or private named collections, add or remove stories from index cards or the hovering bar, and subscribe to public stories to track newly added scenes/chapters—synced to \`/users/{uid}/collections\` and \`/users/{uid}/subscriptions\`.
 - **Dual Per-Story Links (Share vs. Collaborate)**:
@@ -371,7 +373,7 @@ ${suiteRows}
 - \`POST /api/auth/cli/device\`, \`/authorize\`, and \`/token\` — Browser device-code authorization for Snape CLI sessions.
 - \`GET/POST /api/public-stories/:publicId/comments\` — Fetch or post comments, filterable by story, chapter, or scene target.
 - \`GET/POST /api/public-stories/:publicId/kudos\` and \`/reactions\` — Read or update counts and current-user state at story, chapter, or scene scope.
-- \`POST /api/public-stories/lore-weaver-playground/turns\` — Append a public Playground turn as a guest or signed-in reader.
+- \`POST /api/public-stories/:publicId/turns\` — Append a turn to the Playground or an author-designated Open story as a guest or signed-in reader.
 - \`POST /api/story/deduce-universe\` — Generates opening world, cast dossiers, and initial Cross-Index ledger.
 - \`POST /api/story/deduce-character\` — Canon-aware profile synthesis for a single character.
 - \`POST /api/story/advance\` — Generates next narrative scene, state updates, and branching choices.

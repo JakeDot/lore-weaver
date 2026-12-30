@@ -8,7 +8,7 @@ import { createApiApp } from '../../server/apiApp';
 import { MongoDataStore } from '../../server/mongoStore';
 import type { StoryProject } from '../../src/types/story';
 import { stripChaptersForCloud, stripTurnsForCloud } from '../../src/utils/cloudSanitize';
-import { PLAYGROUND_STORY_ID } from '../../src/utils/playground';
+import { createPlaygroundStory, PLAYGROUND_STORY_ID } from '../../src/utils/playground';
 
 // Minimal valid 1x1 PNG binary (67 bytes)
 const SAMPLE_PNG_BASE64 =
@@ -585,5 +585,65 @@ describe('MongoDB GridFS binary storage & streamlined chapter illustration evalu
     expect(tripcodeTurns[0]?.authorName).toMatch(/^Guest!![a-f0-9]{10}$/);
     expect(tripcodeTurns[1]?.authorName).toBe(tripcodeTurns[0]?.authorName);
     expect(JSON.stringify(updatedStory)).not.toContain('a stable guest phrase');
+  }, 30_000);
+
+  it('accepts guest turns on open stories and preserves them when contributions are closed', async () => {
+    const account = await store.registerUser({
+      email: 'open-story-owner@example.com',
+      password: 'StrongPassword123!',
+      displayName: 'Open Story Owner',
+    });
+    const seed = createPlaygroundStory();
+    const openStory = {
+      sourceStoryId: 'open-story-source',
+      authorName: account.user.displayName,
+      title: 'A Shared Chronicle',
+      universe: seed.universe,
+      setting: seed.setting,
+      tone: seed.tone,
+      premise: seed.premise,
+      isPrivate: false,
+      isOpen: true,
+      tags: seed.tags,
+      turns: seed.turns,
+      chapters: [],
+      characters: [],
+      wordCount: seed.wordCount,
+    };
+    const publicId = 'open-story-gridfs';
+    await store.syncPublicStory(account.user, publicId, openStory);
+
+    const response = await fetch(`${baseUrl}/api/public-stories/${publicId}/turns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ body: 'A guest contributes to the open story.' }),
+    });
+    expect(response.status).toBe(201);
+    const contributedStory = await store.getPublicStory(publicId);
+    expect(contributedStory?.turns.map((turn) => turn.turnNumber)).toEqual([1, 2]);
+    expect(contributedStory?.turns[1].authorName).toMatch(/^Guest![a-f0-9]{10}$/);
+
+    await store.syncPublicStory(account.user, publicId, {
+      ...openStory,
+      isOpen: false,
+    });
+    const closedStory = await store.getPublicStory(publicId);
+    expect(closedStory?.isOpen).toBe(false);
+    expect(closedStory?.turns.map((turn) => turn.turnNumber)).toEqual([1, 2]);
+    expect(
+      await store.addOpenStoryTurn(publicId, null, {
+        sceneTitle: '',
+        body: 'This contribution should be refused.',
+        ipAddress: '203.0.113.8',
+      }),
+    ).toBeNull();
+
+    expect(await store.deletePublicStory(account.user, publicId)).toBe(true);
+    expect(
+      await inspectClient
+        .db(dbName)
+        .collection('playgroundTurns')
+        .countDocuments({ storyId: publicId }),
+    ).toBe(0);
   }, 30_000);
 });
