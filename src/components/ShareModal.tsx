@@ -45,7 +45,7 @@ interface ShareModalProps {
 
 function getScopeLabel(scope: ShareScope): string {
   if (scope === 'chapter') return 'Chapter';
-  if (scope === 'scene') return 'Scene';
+  if (scope === 'scene') return 'Turn';
   return 'Full Story';
 }
 
@@ -59,14 +59,14 @@ function getTargetSummary(target: ShareTarget): {
   if (target.scope === 'chapter') {
     const num = String(target.chapter.chapterNumber).padStart(2, '0');
     const body = target.turns
-      .map((t) => `Scene ${String(t.turnNumber).padStart(2, '0')} — ${t.sceneTitle}\n\n${t.prose.join('\n\n')}`)
+      .map((t) => `Turn ${String(t.turnNumber).padStart(2, '0')} — ${t.sceneTitle}\n\n${t.prose.join('\n\n')}`)
       .join('\n\n* * *\n\n');
     return {
       scope: 'chapter',
       targetId: target.chapter.id,
       heading: `Chapter ${num} — ${target.chapter.title}`,
       subtitle: `${target.story.title} · ${target.turns.length} ${
-        target.turns.length === 1 ? 'scene' : 'scenes'
+        target.turns.length === 1 ? 'turn' : 'turns'
       }`,
       plainText: `${target.story.title}\nChapter ${num}: ${target.chapter.title}\n${
         target.chapter.summary ? `\n${target.chapter.summary}\n` : ''
@@ -78,20 +78,20 @@ function getTargetSummary(target: ShareTarget): {
     return {
       scope: 'scene',
       targetId: target.turn.id,
-      heading: `Scene ${num} — ${target.turn.sceneTitle}`,
+      heading: `Turn ${num} — ${target.turn.sceneTitle}`,
       subtitle: `${target.story.title} · ${target.turn.location} · ${target.turn.inStoryTime}`,
-      plainText: `${target.story.title}\nScene ${num}: ${target.turn.sceneTitle}\n${target.turn.location} · ${target.turn.inStoryTime}\n\n${target.turn.prose.join('\n\n')}`,
+      plainText: `${target.story.title}\nTurn ${num}: ${target.turn.sceneTitle}\n${target.turn.location} · ${target.turn.inStoryTime}\n\n${target.turn.prose.join('\n\n')}`,
     };
   }
   const body = target.story.turns
-    .map((t) => `Scene ${String(t.turnNumber).padStart(2, '0')} — ${t.sceneTitle}\n\n${t.prose.join('\n\n')}`)
+    .map((t) => `Turn ${String(t.turnNumber).padStart(2, '0')} — ${t.sceneTitle}\n\n${t.prose.join('\n\n')}`)
     .join('\n\n* * *\n\n');
   return {
     scope: 'story',
     targetId: '',
     heading: target.story.title,
     subtitle: `${target.story.universe} · ${target.story.turns.length} ${
-      target.story.turns.length === 1 ? 'scene' : 'scenes'
+      target.story.turns.length === 1 ? 'turn' : 'turns'
     }`,
     plainText: `${target.story.title}\n${target.story.universe} · ${target.story.setting}\n\n${body}`,
   };

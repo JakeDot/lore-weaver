@@ -191,7 +191,7 @@ describe('responsive width-fit and wrapping action menus', () => {
     expect(chapterNotesBtn.parentElement?.className).toContain('flex-wrap');
     expect(chapterNotesBtn.parentElement?.className).toContain('max-w-full');
 
-    const listenBtn = screen.getByRole('button', { name: /listen to scene/i });
+    const listenBtn = screen.getByRole('button', { name: /listen to turn/i });
     expect(listenBtn.parentElement?.className).toContain('flex-wrap');
     expect(listenBtn.parentElement?.className).toContain('max-w-full');
     expect(listenBtn.parentElement?.className).not.toContain('shrink-0');

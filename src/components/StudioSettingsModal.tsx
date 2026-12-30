@@ -172,7 +172,7 @@ export const StudioSettingsModal: React.FC<StudioSettingsModalProps> = ({
               <span className="font-semibold text-[#111827] dark:text-[#F1F5F9]">
                 Narration pre-computation is always on.
               </span>{' '}
-              Scenes are automatically synthesized in the background so narration is ready immediately when you listen.
+              Turns are automatically synthesized in the background so narration is ready immediately when you listen.
             </div>
 
             <label
@@ -184,7 +184,7 @@ export const StudioSettingsModal: React.FC<StudioSettingsModalProps> = ({
                   Automatically start playback when narration is ready
                 </span>
                 <span className="block text-xs text-[#6B7280] dark:text-[#94A3B8] mt-1 leading-relaxed">
-                  When a newly generated or rewritten scene finishes pre-computing audio, begin reading it aloud automatically on success.
+                  When a newly generated or rewritten turn finishes pre-computing audio, begin reading it aloud automatically on success.
                 </span>
               </div>
               <input

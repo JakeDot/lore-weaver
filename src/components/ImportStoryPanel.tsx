@@ -242,7 +242,7 @@ export const ImportStoryPanel: React.FC<ImportStoryPanelProps> = ({
             <p className="font-mono text-lg font-semibold text-[#111827] dark:text-[#F1F5F9] tabular-nums">
               {stats.sceneCount}
             </p>
-            <p className="text-xs text-[#6B7280] dark:text-[#94A3B8]">Scenes</p>
+            <p className="text-xs text-[#6B7280] dark:text-[#94A3B8]">Turns</p>
           </div>
           <div>
             <p className="font-mono text-lg font-semibold text-[#111827] dark:text-[#F1F5F9] tabular-nums">
@@ -326,18 +326,18 @@ export const ImportStoryPanel: React.FC<ImportStoryPanelProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="border border-neutral-200 dark:border-[#263042] rounded-xl p-4 space-y-2 bg-white dark:bg-[#111827]">
             <h4 className="text-xs font-semibold uppercase tracking-wider text-[#4B5563] dark:text-[#CBD5E1]">
-              Structure Preview ({project.chapters && project.chapters.length > 0 ? `${project.chapters.length} chapters` : `${project.turns.length} scenes`})
+              Structure Preview ({project.chapters && project.chapters.length > 0 ? `${project.chapters.length} chapters` : `${project.turns.length} turns`})
             </h4>
             <ul className="space-y-1.5 text-xs text-[#374151] dark:text-[#CBD5E1] max-h-40 overflow-y-auto pr-1">
               {(project.chapters && project.chapters.length > 0
                 ? project.chapters.map((ch) => ({
                     key: ch.id,
                     label: `Ch. ${ch.chapterNumber}: ${ch.title}`,
-                    meta: `${ch.turnIds.length} ${ch.turnIds.length === 1 ? 'scene' : 'scenes'}`,
+                    meta: `${ch.turnIds.length} ${ch.turnIds.length === 1 ? 'turn' : 'turns'}`,
                   }))
                 : project.turns.map((t) => ({
                     key: t.id,
-                    label: `Scene ${String(t.turnNumber).padStart(2, '0')}: ${t.sceneTitle}`,
+                    label: `Turn ${String(t.turnNumber).padStart(2, '0')}: ${t.sceneTitle}`,
                     meta: `${t.prose.length} para`,
                   }))
               )
@@ -546,7 +546,7 @@ export const ImportStoryPanel: React.FC<ImportStoryPanelProps> = ({
                   Supports Plain Text (.txt) · Markdown (.md) · Microsoft Word (.docx) · OpenDocument (.odt) up to 10 MB
                 </p>
                 <p className="text-[11px] font-mono text-[#6B7280] dark:text-[#94A3B8] mt-1">
-                  .txt &amp; .md headings: # Story Title · ## Chapter Title · ### Scene Title
+                  .txt &amp; .md headings: # Story Title · ## Chapter Title · ### Turn Title
                 </p>
               </div>
             </div>
@@ -569,7 +569,7 @@ export const ImportStoryPanel: React.FC<ImportStoryPanelProps> = ({
             className="w-full px-3.5 py-2.5 text-sm bg-white dark:bg-[#111827] border border-neutral-300 dark:border-[#334155] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] dark:focus:ring-[#60A5FA]"
           />
           <p className="text-xs text-[#6B7280] dark:text-[#94A3B8] leading-relaxed">
-            Extracts chapters, scenes, paragraphs, and metadata from HTML story pages (including AO3 work pages) or direct `.txt`, `.md`, `.docx`, and `.odt` links.
+            Extracts chapters, turns, paragraphs, and metadata from HTML story pages (including AO3 work pages) or direct `.txt`, `.md`, `.docx`, and `.odt` links.
           </p>
         </div>
       )}
@@ -625,7 +625,7 @@ export const ImportStoryPanel: React.FC<ImportStoryPanelProps> = ({
               Deduce Cast, Cross-Index &amp; AO3 Tags with AI
             </span>
             <span className="block mt-0.5">
-              Preserves your full imported prose verbatim while automatically building character profiles, continuity anchors, and next-scene choices.
+              Preserves your full imported prose verbatim while automatically building character profiles, continuity anchors, and next-turn choices.
             </span>
           </span>
         </label>

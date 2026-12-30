@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import { domainToASCII, domainToUnicode } from 'url';
+import type { UserRole } from '../src/types/story.ts';
 
 export interface VerifiedUser {
   uid: string;
@@ -6,7 +8,12 @@ export interface VerifiedUser {
   displayName: string;
   username?: string;
   photoURL?: string;
+  role: UserRole;
   emailVerified: boolean;
+}
+
+export function isAdmin(user: VerifiedUser | null | undefined): boolean {
+  return user?.role === 'admin';
 }
 
 export interface AuthError extends Error {
@@ -45,7 +52,9 @@ export function hashPassword(password: string): string {
 }
 
 export function verifyPassword(password: string, storedHash: string): boolean {
-  if (typeof password !== 'string' || typeof storedHash !== 'string') return false;
+  if (typeof password !== 'string' || !password.trim() || typeof storedHash !== 'string') {
+    return false;
+  }
   const parts = storedHash.split(':');
   if (parts.length !== 2) return false;
   const [salt, keyHex] = parts;
@@ -78,6 +87,43 @@ export function generateId(prefix = ''): string {
 
 export const VALID_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * Normalizes an email address into lowercase canonical form with IDN domains
+ * converted to Punycode (ASCII / A-label via IDNA/UTS #46).
+ */
+export function normalizeEmail(raw: string): string {
+  const trimmed = raw.trim();
+  const atIdx = trimmed.lastIndexOf('@');
+  if (atIdx <= 0 || atIdx === trimmed.length - 1) {
+    return trimmed.toLowerCase();
+  }
+  const local = trimmed.slice(0, atIdx).toLowerCase();
+  const domainRaw = trimmed.slice(atIdx + 1).trim();
+  const asciiDomain = domainToASCII(domainRaw).toLowerCase();
+  const domain = asciiDomain || domainRaw.toLowerCase();
+  return `${local}@${domain}`;
+}
+
+/**
+ * Returns canonical punycode and (if distinct) Unicode domain variants so
+ * lookups seamlessly match records stored before punycode normalization.
+ */
+export function getEmailLookupVariants(raw: string): string[] {
+  const canonical = normalizeEmail(raw);
+  const atIdx = canonical.lastIndexOf('@');
+  if (atIdx <= 0 || atIdx === canonical.length - 1) {
+    return [canonical];
+  }
+  const local = canonical.slice(0, atIdx);
+  const domain = canonical.slice(atIdx + 1);
+  const unicodeDomain = domainToUnicode(domain).toLowerCase();
+  const variants = new Set<string>([canonical]);
+  if (unicodeDomain) {
+    variants.add(`${local}@${unicodeDomain}`);
+  }
+  return Array.from(variants);
+}
 
 export function sanitizeId(raw: string, fallbackPrefix = 'id'): string {
   const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 128);

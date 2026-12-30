@@ -14,6 +14,7 @@ import { ChaptersView } from './components/ChaptersView';
 import { CharactersView } from './components/CharactersView';
 import { CollaborationModal } from './components/CollaborationModal';
 import { CrossIndexView } from './components/CrossIndexView';
+import { GitServerModal } from './components/GitServerModal';
 import { HtmlExportModal } from './components/HtmlExportModal';
 import { ImpressumModal } from './components/ImpressumModal';
 import { CommentAddPayload } from './components/CommentsSection';
@@ -26,6 +27,7 @@ import { SavePointsView } from './components/SavePointsView';
 import { RewriteCorrectionPayload } from './components/SceneCorrectionModal';
 import { ShareModal, ShareTarget } from './components/ShareModal';
 import { SharedWorkView } from './components/SharedWorkView';
+import { SnapeCliModal } from './components/SnapeCliModal';
 import { StoryTagsModal } from './components/StoryTagsModal';
 import { StoryWorkspace } from './components/StoryWorkspace';
 import { StudioSettingsModal } from './components/StudioSettingsModal';
@@ -45,10 +47,23 @@ import {
   resolveDisplayUsername,
   saveLocalCommunityState,
 } from './utils/communityStore';
+import {
+  StoryReactionKey,
+  StoryReactionSummary,
+} from './utils/reactions';
 import { buildCollabUrl, buildShareUrl, parseRouteLinks } from './utils/storyLinks';
+import {
+  buildTurnVersionSavePoint,
+  createVersionedTurn,
+  mergeTurnVersionsOnRestore,
+  prependSavePointBounded,
+  stripTurnsForAiSnapshot,
+  switchTurnVersion,
+} from './utils/turnVersioning';
 import {
   CharacterProfile,
   CollaborationSession,
+  CommentModerationStatus,
   CommentTargetType,
   ContinuityAuditReport,
   CrossIndexEntry,
@@ -59,12 +74,14 @@ import {
   StoryComment,
   StoryDisplayMode,
   StoryIllustration,
+  StoryMember,
   StoryProject,
   StorySnapshot,
   StorySubscription,
   StoryTags,
   StoryTurn,
   TtsVoiceName,
+  TurnVersionSource,
   UserCollection,
 } from './types/story';
 
@@ -131,8 +148,8 @@ function getInitialRouteLinks(): {
 function buildTurnSpeechItem(turn: StoryTurn, tone?: string): TtsSpeechItem {
   return {
     key: `scene:${turn.id}`,
-    label: `Scene ${String(turn.turnNumber).padStart(2, '0')} — ${turn.sceneTitle}`,
-    text: `Scene ${turn.turnNumber}: ${turn.sceneTitle}.\n\n${turn.prose.join('\n\n')}`,
+    label: `Turn ${String(turn.turnNumber).padStart(2, '0')} — ${turn.sceneTitle}`,
+    text: `Turn ${turn.turnNumber}: ${turn.sceneTitle}.\n\n${turn.prose.join('\n\n')}`,
     tone,
   };
 }
@@ -250,6 +267,19 @@ function extractSnapshot(project: StoryProject): StorySnapshot {
   };
 }
 
+function extractAiSnapshot(project: StoryProject): StorySnapshot {
+  const base = extractSnapshot(project);
+  return {
+    ...base,
+    turns: stripTurnsForAiSnapshot(base.turns),
+    chapters: (base.chapters ?? []).map((ch) =>
+      ch.illustration?.dataUrl?.startsWith('data:')
+        ? { ...ch, illustration: { ...ch.illustration, dataUrl: '' } }
+        : ch,
+    ),
+  };
+}
+
 function mergeLocalIllustrationsIntoCloud(
   cloudStory: StoryProject,
   localStory?: StoryProject,
@@ -290,6 +320,7 @@ export default function App() {
   const {
     databaseConfigured,
     user,
+    isAdmin,
     userSettings,
     settingsLoaded,
     updateUserSettings,
@@ -302,11 +333,16 @@ export default function App() {
     listPublicStories,
     fetchPublicStory,
     syncPublicStoryListing,
+    deletePublicStory,
     listStoryComments,
     addStoryComment,
     deleteStoryComment,
+    moderateStoryComment,
+    updatePublicStorySettings,
     hasUserGivenKudo,
     giveStoryKudo,
+    getStoryReactions,
+    toggleStoryReaction,
     loadCollections,
     upsertCollection,
     deleteCollection,
@@ -329,6 +365,8 @@ export default function App() {
   const [newStoryInitialMode, setNewStoryInitialMode] =
     useState<NewStoryModalMode>('presets');
   const [isStudioSettingsOpen, setIsStudioSettingsOpen] = useState(false);
+  const [isGitServerOpen, setIsGitServerOpen] = useState(false);
+  const [isSnapeCliOpen, setIsSnapeCliOpen] = useState(false);
   const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
   const [isImpressumOpen, setIsImpressumOpen] = useState(
     () => typeof window !== 'undefined' && window.location.hash === '#impressum',
@@ -347,6 +385,9 @@ export default function App() {
     Record<string, StoryComment[]>
   >({});
   const [remoteKudosGiven, setRemoteKudosGiven] = useState<Record<string, boolean>>({});
+  const [remoteReactionsByStory, setRemoteReactionsByStory] = useState<
+    Record<string, StoryReactionSummary>
+  >({});
 
   const [activeShareId, setActiveShareId] = useState<string | null>(
     () => getInitialRouteLinks().shareId,
@@ -411,6 +452,44 @@ export default function App() {
       cancelled = true;
     };
   }, [databaseConfigured, listPublicStories]);
+
+  useEffect(() => {
+    if (!databaseConfigured || !selectedPublicStoryId) return;
+    let cancelled = false;
+    const publicId = selectedPublicStoryId;
+    void listStoryComments(publicId)
+      .then((cmts) => {
+        if (!cancelled) {
+          setRemoteCommentsByStory((prev) => ({ ...prev, [publicId]: cmts }));
+        }
+      })
+      .catch(() => {});
+    void getStoryReactions(publicId, communityState.anonClientId)
+      .then((summary) => {
+        if (!cancelled) {
+          setRemoteReactionsByStory((prev) => ({ ...prev, [publicId]: summary }));
+        }
+      })
+      .catch(() => {});
+    void hasUserGivenKudo(publicId, communityState.anonClientId)
+      .then((given) => {
+        if (!cancelled && given) {
+          setRemoteKudosGiven((prev) => ({ ...prev, [publicId]: true }));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    databaseConfigured,
+    selectedPublicStoryId,
+    user?.uid,
+    communityState.anonClientId,
+    listStoryComments,
+    getStoryReactions,
+    hasUserGivenKudo,
+  ]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -1001,11 +1080,12 @@ export default function App() {
       turnNumber: latestTurn?.turnNumber ?? 1,
       sceneTitle: latestTurn?.sceneTitle ?? 'Checkpoint',
       snapshot: extractSnapshot(target),
+      kind: 'manual',
     };
 
     updateProjectById(target.id, (prev) => ({
       ...prev,
-      savePoints: [savePoint, ...prev.savePoints],
+      savePoints: prependSavePointBounded(prev.savePoints, savePoint),
       updatedAt: Date.now(),
     }));
   };
@@ -1017,6 +1097,7 @@ export default function App() {
     updateProjectById(project.id, (prev) => ({
       ...prev,
       ...restored,
+      turns: mergeTurnVersionsOnRestore(prev.turns, restored.turns),
       chapters: restored.chapters ?? [],
       updatedAt: Date.now(),
     }));
@@ -1058,7 +1139,7 @@ export default function App() {
     setIsAdvancing(true);
 
     try {
-      const snapshot = extractSnapshot(project);
+      const snapshot = extractAiSnapshot(project);
       const data = await postJson<{
         nextTurn: StoryTurn;
         updatedCharacters: CharacterProfile[];
@@ -1134,11 +1215,12 @@ export default function App() {
 
     const autoSave: SavePoint = {
       id: `sp-auto-${Date.now()}`,
-      label: `Auto-backup before branching from Scene ${String(turnNumber).padStart(2, '0')}`,
+      label: `Auto-backup before branching from Turn ${String(turnNumber).padStart(2, '0')}`,
       createdAt: Date.now(),
       turnNumber: latestTurn.turnNumber,
       sceneTitle: latestTurn.sceneTitle,
       snapshot: extractSnapshot(project),
+      kind: 'branch_backup',
     };
 
     const truncatedTurns = project.turns
@@ -1290,21 +1372,58 @@ export default function App() {
   const handleCorrectTurn = (
     updatedTurn: StoryTurn,
     newLoreCorrection?: Omit<CrossIndexEntry, 'id'>,
+    versionMeta?: { source: TurnVersionSource; summary?: string },
   ) => {
     updateProjectById(project.id, (prev) => {
+      const now = Date.now();
+      const targetTurn = prev.turns.find((t) => t.id === updatedTurn.id);
+      const source = versionMeta?.source ?? 'correction';
+      const reasonLabel =
+        source === 'manual_edit' ? 'Before manual edit' : 'Before correction';
+      const versionSavePoint = targetTurn
+        ? buildTurnVersionSavePoint(
+            prev,
+            targetTurn,
+            extractSnapshot(prev),
+            reasonLabel,
+            now,
+          )
+        : null;
+
       const nextTurns = prev.turns.map((t) =>
-        t.id === updatedTurn.id ? updatedTurn : t,
+        t.id === updatedTurn.id
+          ? createVersionedTurn(t, updatedTurn, {
+              source,
+              summary: versionMeta?.summary,
+              previousVersionSavePointId: versionSavePoint?.id,
+              now,
+            })
+          : t,
       );
       const nextCrossIndex = newLoreCorrection
-        ? [{ id: `ci-${Date.now()}`, ...newLoreCorrection }, ...prev.crossIndex]
+        ? [{ id: `ci-${now}`, ...newLoreCorrection }, ...prev.crossIndex]
         : prev.crossIndex;
       return {
         ...prev,
         turns: nextTurns,
         crossIndex: nextCrossIndex,
-        updatedAt: Date.now(),
+        savePoints: versionSavePoint
+          ? prependSavePointBounded(prev.savePoints, versionSavePoint)
+          : prev.savePoints,
+        updatedAt: now,
       };
     });
+    setAuditReport(null);
+  };
+
+  const handleSwitchTurnVersion = (turnId: string, versionId: string) => {
+    updateProjectById(project.id, (prev) => ({
+      ...prev,
+      turns: prev.turns.map((t) =>
+        t.id === turnId ? switchTurnVersion(t, versionId) : t,
+      ),
+      updatedAt: Date.now(),
+    }));
     setAuditReport(null);
   };
 
@@ -1315,7 +1434,7 @@ export default function App() {
     setRewriteError(null);
     setIsRewritingScene(true);
     try {
-      const snapshot = extractSnapshot(project);
+      const snapshot = extractAiSnapshot(project);
       const data = await postJson<{
         rewrittenTurn: StoryTurn;
         updatedCharacters?: CharacterProfile[];
@@ -1329,15 +1448,51 @@ export default function App() {
         modelConfig,
       });
 
-      updateProjectById(targetProjectId, (prev) => ({
-        ...prev,
-        turns: prev.turns.map((t) =>
-          t.id === data.rewrittenTurn.id ? data.rewrittenTurn : t,
-        ),
-        characters: data.updatedCharacters ?? prev.characters,
-        crossIndex: data.updatedCrossIndex ?? prev.crossIndex,
-        updatedAt: Date.now(),
-      }));
+      const versionSummary =
+        payload.correctionInstruction?.trim() || 'AI retroactive rewrite';
+
+      updateProjectById(targetProjectId, (prev) => {
+        const now = Date.now();
+        const targetTurn = prev.turns.find((t) => t.id === data.rewrittenTurn.id);
+        const versionSavePoint = targetTurn
+          ? buildTurnVersionSavePoint(
+              prev,
+              targetTurn,
+              extractSnapshot(prev),
+              'Before AI rewrite',
+              now,
+            )
+          : null;
+
+        return {
+          ...prev,
+          turns: prev.turns.map((t) =>
+            t.id === data.rewrittenTurn.id
+              ? createVersionedTurn(
+                  t,
+                  {
+                    ...data.rewrittenTurn,
+                    illustration: t.illustration,
+                    prefixNote: t.prefixNote,
+                    suffixNote: t.suffixNote,
+                  },
+                  {
+                    source: 'ai_rewrite',
+                    summary: versionSummary,
+                    previousVersionSavePointId: versionSavePoint?.id,
+                    now,
+                  },
+                )
+              : t,
+          ),
+          characters: data.updatedCharacters ?? prev.characters,
+          crossIndex: data.updatedCrossIndex ?? prev.crossIndex,
+          savePoints: versionSavePoint
+            ? prependSavePointBounded(prev.savePoints, versionSavePoint)
+            : prev.savePoints,
+          updatedAt: now,
+        };
+      });
       setAuditReport(null);
       void speech.precomputeAndMaybePlay(
         buildTurnSpeechItem(data.rewrittenTurn, project.tone),
@@ -1347,7 +1502,7 @@ export default function App() {
       setRewriteError(
         err instanceof Error
           ? err.message
-          : 'Unable to rewrite scene retroactively.',
+          : 'Unable to rewrite turn retroactively.',
       );
       return false;
     } finally {
@@ -1414,7 +1569,7 @@ export default function App() {
     try {
       const data = await postJson<{ report: ContinuityAuditReport }>(
         '/api/story/audit',
-        { snapshot: extractSnapshot(project), modelConfig },
+        { snapshot: extractAiSnapshot(project), modelConfig },
       );
       setAuditReport(data.report);
     } catch (err) {
@@ -1754,20 +1909,6 @@ export default function App() {
           }
         })
         .catch(() => {});
-      void listStoryComments(publicId)
-        .then((cmts) => {
-          if (cmts.length > 0) {
-            setRemoteCommentsByStory((prev) => ({ ...prev, [publicId]: cmts }));
-          }
-        })
-        .catch(() => {});
-      void hasUserGivenKudo(publicId, communityState.anonClientId)
-        .then((given) => {
-          if (given) {
-            setRemoteKudosGiven((prev) => ({ ...prev, [publicId]: true }));
-          }
-        })
-        .catch(() => {});
     }
   };
 
@@ -1937,11 +2078,13 @@ export default function App() {
           ...prev,
           [publicId]: [...(prev[publicId] ?? []), saved],
         }));
-        setCloudPublicStories((prev) =>
-          prev.map((w) =>
-            w.id === publicId ? { ...w, commentCount: w.commentCount + 1 } : w,
-          ),
-        );
+        if (saved.moderationStatus !== 'pending' && saved.moderationStatus !== 'rejected') {
+          setCloudPublicStories((prev) =>
+            prev.map((w) =>
+              w.id === publicId ? { ...w, commentCount: w.commentCount + 1 } : w,
+            ),
+          );
+        }
         return;
       } catch {
         // Fall through to local persistence for curated/offline drafts
@@ -1978,6 +2121,12 @@ export default function App() {
     publicId: string,
     commentId: string,
   ) => {
+    const isRemoteComment = (remoteCommentsByStory[publicId] ?? []).some(
+      (c) => c.id === commentId,
+    );
+    if (databaseConfigured && user && isRemoteComment) {
+      await deleteStoryComment(publicId, commentId);
+    }
     setCommunityState((prev) => ({
       ...prev,
       commentsByStoryId: {
@@ -1987,13 +2136,156 @@ export default function App() {
         ),
       },
     }));
-    setRemoteCommentsByStory((prev) => ({
-      ...prev,
-      [publicId]: (prev[publicId] ?? []).filter((c) => c.id !== commentId),
-    }));
-    if (databaseConfigured && user) {
-      await deleteStoryComment(publicId, commentId).catch(() => {});
+    setRemoteCommentsByStory((prev) => {
+      const nextList = (prev[publicId] ?? []).filter((c) => c.id !== commentId);
+      const approvedCount = nextList.filter(
+        (c) => c.moderationStatus !== 'pending' && c.moderationStatus !== 'rejected',
+      ).length;
+      if (isRemoteComment) {
+        setCloudPublicStories((stories) =>
+          stories.map((w) =>
+            w.id === publicId ? { ...w, commentCount: approvedCount } : w,
+          ),
+        );
+        setRemotePublicStory((cur) =>
+          cur && cur.id === publicId ? { ...cur, commentCount: approvedCount } : cur,
+        );
+      }
+      return { ...prev, [publicId]: nextList };
+    });
+  };
+
+  const handleToggleStoryReaction = async (
+    publicId: string,
+    reactionKey: StoryReactionKey,
+    options?: { anonymous?: boolean },
+  ) => {
+    const targetStory =
+      publicStoriesIndex.find((s) => s.id === publicId) ?? remotePublicStory;
+    if (!targetStory || targetStory.isPrivate === true) return;
+
+    if (databaseConfigured) {
+      try {
+        const result = await toggleStoryReaction(publicId, reactionKey, {
+          anonymous: options?.anonymous ?? !user,
+          anonToken: communityState.anonClientId,
+        });
+        setRemoteReactionsByStory((prev) => ({
+          ...prev,
+          [publicId]: {
+            counts: result.counts,
+            myReactions: result.myReactions,
+            megaKudosCount: result.megaKudosCount,
+          },
+        }));
+        setCloudPublicStories((prev) =>
+          prev.map((w) =>
+            w.id === publicId
+              ? {
+                  ...w,
+                  reactionCounts: result.counts,
+                  megaKudosCount: result.megaKudosCount,
+                }
+              : w,
+          ),
+        );
+        setRemotePublicStory((prev) =>
+          prev && prev.id === publicId
+            ? {
+                ...prev,
+                reactionCounts: result.counts,
+                megaKudosCount: result.megaKudosCount,
+              }
+            : prev,
+        );
+        return;
+      } catch {
+        // Fall through to local toggle for offline/curated-only previews
+      }
     }
+
+    setRemoteReactionsByStory((prev) => {
+      const current = prev[publicId] ?? {
+        counts: { ...(targetStory.reactionCounts ?? {}) },
+        myReactions: [],
+        megaKudosCount: targetStory.megaKudosCount ?? 0,
+      };
+      const has = current.myReactions.includes(reactionKey);
+      const nextMy = has
+        ? current.myReactions.filter((k) => k !== reactionKey)
+        : [...current.myReactions, reactionKey];
+      const nextCount = Math.max(0, (current.counts[reactionKey] ?? 0) + (has ? -1 : 1));
+      const nextCounts = { ...current.counts, [reactionKey]: nextCount };
+      const nextMega = nextCounts.mega_kudos ?? 0;
+      setCloudPublicStories((list) =>
+        list.map((w) =>
+          w.id === publicId
+            ? { ...w, reactionCounts: nextCounts, megaKudosCount: nextMega }
+            : w,
+        ),
+      );
+      return {
+        ...prev,
+        [publicId]: {
+          counts: nextCounts,
+          myReactions: nextMy,
+          megaKudosCount: nextMega,
+        },
+      };
+    });
+  };
+
+  const handleModerateStoryComment = async (
+    publicId: string,
+    commentId: string,
+    status: CommentModerationStatus,
+  ) => {
+    if (!databaseConfigured || !user) return;
+    const updated = await moderateStoryComment(publicId, commentId, status);
+    setRemoteCommentsByStory((prev) => {
+      const nextList = (prev[publicId] ?? []).map((c) =>
+        c.id === commentId ? updated : c,
+      );
+      const approvedCount = nextList.filter(
+        (c) => c.moderationStatus !== 'pending' && c.moderationStatus !== 'rejected',
+      ).length;
+      setCloudPublicStories((stories) =>
+        stories.map((w) =>
+          w.id === publicId ? { ...w, commentCount: approvedCount } : w,
+        ),
+      );
+      setRemotePublicStory((cur) =>
+        cur && cur.id === publicId ? { ...cur, commentCount: approvedCount } : cur,
+      );
+      return { ...prev, [publicId]: nextList };
+    });
+  };
+
+  const handleToggleCommentModeration = async (
+    publicId: string,
+    enabled: boolean,
+  ) => {
+    if (!databaseConfigured || !user) return;
+    const updated = await updatePublicStorySettings(publicId, {
+      commentModerationEnabled: enabled,
+    });
+    setCloudPublicStories((prev) =>
+      prev.map((w) => (w.id === publicId ? { ...w, ...updated } : w)),
+    );
+    setRemotePublicStory((prev) =>
+      prev && prev.id === publicId ? { ...prev, ...updated } : prev,
+    );
+  };
+
+  const handleStoryMembersUpdated = (publicId: string, members: StoryMember[]) => {
+    setCloudPublicStories((prev) =>
+      prev.map((w) =>
+        w.id === publicId ? { ...w, storyMembers: members } : w,
+      ),
+    );
+    setRemotePublicStory((prev) =>
+      prev && prev.id === publicId ? { ...prev, storyMembers: members } : prev,
+    );
   };
 
   const getMergedCommentsForStory = (publicId: string): StoryComment[] => {
@@ -2018,6 +2310,28 @@ export default function App() {
   const activePublicComments: StoryComment[] = activePublicStory
     ? getMergedCommentsForStory(activePublicStory.id)
     : [];
+
+  const activePublicMemberEntry =
+    activePublicStory && user
+      ? activePublicStory.storyMembers?.find((m) => m.uid === user.uid)
+      : undefined;
+  const activePublicMatchesLocalOwner = activePublicStory
+    ? library.stories.some(
+        (ls) =>
+          ls.id === activePublicStory.sourceStoryId ||
+          getPublicStoryIdForProject(ls) === activePublicStory.id,
+      )
+    : false;
+  const activePublicCanAssignAuthor = Boolean(
+    activePublicStory &&
+      (isAdmin || (user && activePublicStory.ownerUid === user.uid)),
+  );
+  const activePublicCanManageRoles = Boolean(
+    activePublicCanAssignAuthor || activePublicMemberEntry?.role === 'author',
+  );
+  const activePublicCanModerate = Boolean(
+    activePublicCanManageRoles || activePublicMemberEntry?.role === 'moderator',
+  );
 
   const activeStudioPublicId = getPublicStoryIdForProject(project);
   const activeStudioComments = getMergedCommentsForStory(activeStudioPublicId);
@@ -2134,6 +2448,7 @@ export default function App() {
         onOpenNewStory={() => handleOpenNewStoryModal('presets')}
         onOpenStudioSettings={() => setIsStudioSettingsOpen(true)}
         onOpenAccountSettings={() => setIsAccountModalOpen(true)}
+        onOpenGitServer={() => setIsGitServerOpen(true)}
         accountUsername={customUsernameValue || user?.displayName || undefined}
         themeMode={themeMode}
         resolvedTheme={resolvedTheme}
@@ -2256,12 +2571,7 @@ export default function App() {
               currentReaderUid={currentReaderUid}
               currentReaderName={activeUsername}
               isOwner={
-                Boolean(user && activePublicStory.ownerUid === user.uid) ||
-                library.stories.some(
-                  (ls) =>
-                    ls.id === activePublicStory.sourceStoryId ||
-                    getPublicStoryIdForProject(ls) === activePublicStory.id,
-                )
+                activePublicCanAssignAuthor || activePublicMatchesLocalOwner
               }
               displayMode={storyDisplayMode}
               onChangeDisplayMode={setStoryDisplayMode}
@@ -2282,17 +2592,40 @@ export default function App() {
               onGiveKudo={handleGiveStoryKudo}
               onAddComment={handleAddStoryComment}
               onDeleteComment={handleDeleteStoryComment}
+              reactions={remoteReactionsByStory[activePublicStory.id]}
+              onToggleReaction={handleToggleStoryReaction}
+              canManageStoryRoles={activePublicCanManageRoles}
+              canAssignAuthor={activePublicCanAssignAuthor}
+              canModerateComments={activePublicCanModerate}
+              onToggleCommentModeration={(enabled) =>
+                handleToggleCommentModeration(activePublicStory.id, enabled)
+              }
+              onModerateComment={handleModerateStoryComment}
+              onStoryMembersUpdated={(members) =>
+                handleStoryMembersUpdated(activePublicStory.id, members)
+              }
               onOpenInStudio={(forked) => {
                 handleExitPublicStory();
                 handleLoadNewProject(forked);
               }}
-              onEditTagsAndVisibility={() => {
-                const match = library.stories.find(
-                  (ls) =>
-                    ls.id === activePublicStory.sourceStoryId ||
-                    getPublicStoryIdForProject(ls) === activePublicStory.id,
+              onEditTagsAndVisibility={
+                activePublicMatchesLocalOwner
+                  ? () => {
+                      const match = library.stories.find(
+                        (ls) =>
+                          ls.id === activePublicStory.sourceStoryId ||
+                          getPublicStoryIdForProject(ls) === activePublicStory.id,
+                      );
+                      if (match) setTagsModalStory(match);
+                    }
+                  : undefined
+              }
+              onDeleteStory={async () => {
+                await deletePublicStory(activePublicStory.id);
+                setCloudPublicStories((prev) =>
+                  prev.filter((w) => w.id !== activePublicStory.id),
                 );
-                if (match) setTagsModalStory(match);
+                handleExitPublicStory();
               }}
             />
           ) : (
@@ -2341,9 +2674,11 @@ export default function App() {
             onRunAuditAndOpen={handleRunAuditAndOpen}
             onOpenHtmlExport={() => handleOpenHtmlExport()}
             onCorrectTurn={handleCorrectTurn}
+            onSwitchTurnVersion={handleSwitchTurnVersion}
             onUpdateTurnIllustration={handleSaveTurnIllustration}
             isRewritingScene={isRewritingScene}
             rewriteError={rewriteError}
+            onDismissRewriteError={() => setRewriteError(null)}
             onRewriteTurn={handleRewriteTurn}
             modelConfig={modelConfig}
             onChangeModelConfig={handleChangeModelConfig}
@@ -2434,6 +2769,11 @@ export default function App() {
             onCreateSavePoint={(label) => handleCreateSavePoint(label)}
             onRestoreSavePoint={handleRestoreSavePoint}
             onDeleteSavePoint={handleDeleteSavePoint}
+            onSwitchTurnVersion={handleSwitchTurnVersion}
+            onSwitchTurnVersionAndOpen={(turnId, versionId) => {
+              handleSwitchTurnVersion(turnId, versionId);
+              setActiveTab('story');
+            }}
             onImportProject={handleLoadNewProject}
             onOpenImportStory={() => handleOpenNewStoryModal('import')}
             onOpenHtmlExport={() => handleOpenHtmlExport()}
@@ -2451,6 +2791,13 @@ export default function App() {
           <span>Folio &amp; Canon · Jakob Mayer, BSc</span>
           <div className="flex items-center gap-4">
             <PWAInstallButton variant="footer" />
+            <button
+              type="button"
+              onClick={() => setIsSnapeCliOpen(true)}
+              className="font-medium text-[#4B5563] dark:text-[#CBD5E1] hover:text-[#1D4ED8] dark:hover:text-[#60A5FA] hover:underline underline-offset-4 transition-colors cursor-pointer"
+            >
+              Snape CLI
+            </button>
             <a
               href="#impressum"
               onClick={(e) => {
@@ -2527,6 +2874,12 @@ export default function App() {
         onChangeThemeMode={setThemeMode}
       />
 
+      <GitServerModal
+        isOpen={isGitServerOpen}
+        activeStoryId={project.id}
+        onClose={() => setIsGitServerOpen(false)}
+      />
+
       <AccountSettingsModal
         isOpen={isAccountModalOpen}
         onClose={() => setIsAccountModalOpen(false)}
@@ -2535,6 +2888,11 @@ export default function App() {
         modelConfig={modelConfig}
         onChangeModelConfig={handleChangeModelConfig}
         onOpenStudioSettings={() => setIsStudioSettingsOpen(true)}
+        onAdminStoryChanged={() => {
+          void listPublicStories()
+            .then((works) => setCloudPublicStories(works.filter((w) => w.isPrivate !== true)))
+            .catch(() => {});
+        }}
       />
 
       <ShareModal
@@ -2561,6 +2919,11 @@ export default function App() {
           setCollabTargetStory(null);
           setShareTarget({ scope: 'story', story });
         }}
+      />
+
+      <SnapeCliModal
+        isOpen={isSnapeCliOpen}
+        onClose={() => setIsSnapeCliOpen(false)}
       />
 
       <ImpressumModal

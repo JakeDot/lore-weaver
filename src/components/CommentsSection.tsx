@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { CornerDownRight, MessageSquare, Send, Trash2 } from 'lucide-react';
+import { Check, CornerDownRight, MessageSquare, Send, ShieldCheck, Trash2, X } from 'lucide-react';
 import {
+  CommentModerationStatus,
   CommentTargetType,
   StoryChapter,
   StoryComment,
+  StoryRole,
   StoryTurn,
 } from '../types/story';
 import {
@@ -34,10 +36,31 @@ interface CommentsSectionProps {
   currentReaderUid: string;
   currentReaderName: string;
   isOwner: boolean;
+  canModerate?: boolean;
+  commentModerationEnabled?: boolean;
   onAddComment: (storyId: string, payload: CommentAddPayload) => Promise<void> | void;
   onDeleteComment: (storyId: string, commentId: string) => Promise<void> | void;
+  onModerateComment?: (
+    storyId: string,
+    commentId: string,
+    status: CommentModerationStatus,
+  ) => Promise<void> | void;
   compact?: boolean;
 }
+
+const ROLE_BADGE_LABELS: Record<StoryRole | 'admin', string> = {
+  admin: 'Admin',
+  author: 'Author',
+  moderator: 'Moderator',
+  subscriber: 'Subscriber',
+};
+
+const ROLE_BADGE_STYLES: Record<StoryRole | 'admin', string> = {
+  admin: 'text-[#7C3AED] dark:text-[#C4B5FD]',
+  author: 'text-[#1D4ED8] dark:text-[#60A5FA]',
+  moderator: 'text-[#0F766E] dark:text-[#5EEAD4]',
+  subscriber: 'text-[#B45309] dark:text-[#FBBF24]',
+};
 
 export const CommentsSection: React.FC<CommentsSectionProps> = ({
   storyId,
@@ -50,8 +73,11 @@ export const CommentsSection: React.FC<CommentsSectionProps> = ({
   currentReaderUid,
   currentReaderName,
   isOwner,
+  canModerate = false,
+  commentModerationEnabled = false,
   onAddComment,
   onDeleteComment,
+  onModerateComment,
   compact = false,
 }) => {
   const [selectedTarget, setSelectedTarget] = useState<string>('');
@@ -60,6 +86,9 @@ export const CommentsSection: React.FC<CommentsSectionProps> = ({
   const [replyBody, setReplyBody] = useState('');
   const [commentError, setCommentError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [moderationFilter, setModerationFilter] = useState<'all' | 'pending' | 'rejected'>('all');
+
+  const moderatorMode = isOwner || canModerate;
 
   const scopedComments = useMemo(
     () =>
@@ -73,9 +102,23 @@ export const CommentsSection: React.FC<CommentsSectionProps> = ({
     [comments, scope, targetId, chapters, turns],
   );
 
-  const commentTree = useMemo(
-    () => buildCommentTree(scopedComments),
+  const pendingCount = useMemo(
+    () => scopedComments.filter((c) => c.moderationStatus === 'pending').length,
     [scopedComments],
+  );
+  const rejectedCount = useMemo(
+    () => scopedComments.filter((c) => c.moderationStatus === 'rejected').length,
+    [scopedComments],
+  );
+
+  const visibleComments = useMemo(() => {
+    if (!moderatorMode || moderationFilter === 'all') return scopedComments;
+    return scopedComments.filter((c) => c.moderationStatus === moderationFilter);
+  }, [scopedComments, moderatorMode, moderationFilter]);
+
+  const commentTree = useMemo(
+    () => buildCommentTree(visibleComments),
+    [visibleComments],
   );
 
   // Determine default anchor target & label based on current view scope
@@ -91,7 +134,7 @@ export const CommentsSection: React.FC<CommentsSectionProps> = ({
         return {
           targetType: 'scene',
           targetId: t.id,
-          targetLabel: `Scene ${String(t.turnNumber).padStart(2, '0')} — ${t.sceneTitle}`,
+          targetLabel: `Turn ${String(t.turnNumber).padStart(2, '0')} — ${t.sceneTitle}`,
         };
       }
     }
@@ -168,15 +211,16 @@ export const CommentsSection: React.FC<CommentsSectionProps> = ({
 
   const scopeHint =
     scope === 'story'
-      ? 'Full Story · includes story, chapter & scene comments'
+      ? 'Full Story · includes story, chapter & turn comments'
       : scope === 'chapter'
-        ? 'Chapter · includes chapter & nested scene comments'
-        : 'Current Scene · scoped to this scene';
+        ? 'Chapter · includes chapter & nested turn comments'
+        : 'Current Turn · scoped to this turn';
 
   const renderNode = (node: CommentThreadNode, depth: number) => {
     const { comment, replies } = node;
-    const canDelete = isOwner || comment.authorUid === currentReaderUid;
+    const canDelete = moderatorMode || comment.authorUid === currentReaderUid;
     const badgeLabel = formatTargetBadgeLabel(comment, chapters, turns);
+    const modStatus = comment.moderationStatus ?? 'approved';
 
     return (
       <div
@@ -187,7 +231,15 @@ export const CommentsSection: React.FC<CommentsSectionProps> = ({
             : 'pl-4 border-l-2 border-neutral-200 dark:border-[#263042] space-y-2 pt-2'
         }
       >
-        <div className="space-y-1">
+        <div
+          className={`space-y-1 ${
+            modStatus === 'pending'
+              ? 'pl-3 border-l-2 border-[#D97706] dark:border-[#FBBF24]'
+              : modStatus === 'rejected'
+                ? 'pl-3 border-l-2 border-[#DC2626] dark:border-[#F87171] opacity-75'
+                : ''
+          }`}
+        >
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
               {depth > 0 && (
@@ -196,11 +248,30 @@ export const CommentsSection: React.FC<CommentsSectionProps> = ({
               <span className="font-semibold text-[#111827] dark:text-[#F1F5F9]">
                 {comment.authorName}
               </span>
+              {comment.authorStoryRole && (
+                <span
+                  className={`text-[11px] font-semibold uppercase tracking-wide ${
+                    ROLE_BADGE_STYLES[comment.authorStoryRole]
+                  }`}
+                >
+                  {ROLE_BADGE_LABELS[comment.authorStoryRole]}
+                </span>
+              )}
               {badgeLabel && (
                 <>
                   <span className="text-[#9CA3AF] dark:text-[#64748B]">·</span>
                   <span className="text-[#4B5563] dark:text-[#CBD5E1]">on {badgeLabel}</span>
                 </>
+              )}
+              {modStatus === 'pending' && (
+                <span className="text-[11px] font-medium text-[#B45309] dark:text-[#FBBF24]">
+                  · Awaiting approval
+                </span>
+              )}
+              {modStatus === 'rejected' && (
+                <span className="text-[11px] font-medium text-[#DC2626] dark:text-[#F87171]">
+                  · Rejected
+                </span>
               )}
             </div>
             <span className="font-mono text-[11px] text-[#6B7280] dark:text-[#94A3B8]">
@@ -212,7 +283,7 @@ export const CommentsSection: React.FC<CommentsSectionProps> = ({
             {comment.body}
           </p>
 
-          <div className="flex items-center gap-4 pt-0.5 text-xs">
+          <div className="flex flex-wrap items-center gap-4 pt-0.5 text-xs">
             <button
               type="button"
               onClick={() => {
@@ -225,6 +296,28 @@ export const CommentsSection: React.FC<CommentsSectionProps> = ({
             >
               {replyingToId === comment.id ? 'Cancel Reply' : 'Reply'}
             </button>
+
+            {moderatorMode && onModerateComment && modStatus !== 'approved' && (
+              <button
+                type="button"
+                onClick={() => void onModerateComment(storyId, comment.id, 'approved')}
+                className="inline-flex items-center gap-1 font-medium text-[#15803D] dark:text-[#4ADE80] hover:underline cursor-pointer"
+              >
+                <Check className="w-3.5 h-3.5" />
+                Approve
+              </button>
+            )}
+
+            {moderatorMode && onModerateComment && modStatus !== 'rejected' && (
+              <button
+                type="button"
+                onClick={() => void onModerateComment(storyId, comment.id, 'rejected')}
+                className="inline-flex items-center gap-1 font-medium text-[#B45309] dark:text-[#FBBF24] hover:underline cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+                Reject
+              </button>
+            )}
 
             {canDelete && (
               <button
@@ -293,6 +386,40 @@ export const CommentsSection: React.FC<CommentsSectionProps> = ({
         </p>
       </div>
 
+      {commentModerationEnabled && (
+        <div className="flex items-center gap-2 text-xs text-[#4B5563] dark:text-[#CBD5E1] bg-neutral-50 dark:bg-[#161E2E] border border-neutral-200 dark:border-[#263042] rounded-lg px-3 py-2">
+          <ShieldCheck className="w-4 h-4 text-[#1D4ED8] dark:text-[#60A5FA] shrink-0" />
+          <span>
+            Comment moderation is enabled. New reader comments are reviewed by the author or moderators before appearing publicly.
+          </span>
+        </div>
+      )}
+
+      {moderatorMode && (pendingCount > 0 || rejectedCount > 0) && (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {(
+            [
+              { id: 'all', label: `All (${scopedComments.length})` },
+              { id: 'pending', label: `Pending (${pendingCount})` },
+              { id: 'rejected', label: `Rejected (${rejectedCount})` },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setModerationFilter(item.id)}
+              className={`px-3 py-1 rounded-md border transition-colors cursor-pointer ${
+                moderationFilter === item.id
+                  ? 'bg-[#EFF6FF] dark:bg-[#172554]/55 border-[#BFDBFE] dark:border-[#1E40AF]/70 text-[#1D4ED8] dark:text-[#60A5FA] font-medium'
+                  : 'bg-white dark:bg-[#111827] border-neutral-200 dark:border-[#263042] text-[#4B5563] dark:text-[#CBD5E1] hover:bg-neutral-50 dark:hover:bg-[#1E293B]'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
+
       <form onSubmit={handleSubmit} className="space-y-3">
         {scope !== 'scene' && (chapters.length > 0 || turns.length > 0) && (
           <div>
@@ -325,7 +452,7 @@ export const CommentsSection: React.FC<CommentsSectionProps> = ({
                 })
                 .map((t) => (
                   <option key={t.id} value={`scene:${t.id}`}>
-                    Scene {String(t.turnNumber).padStart(2, '0')} — {t.sceneTitle}
+                    Turn {String(t.turnNumber).padStart(2, '0')} — {t.sceneTitle}
                   </option>
                 ))}
             </select>

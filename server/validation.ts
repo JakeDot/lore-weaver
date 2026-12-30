@@ -28,6 +28,7 @@ export const MAX_SNAPSHOT_JSON_BYTES = 6_000_000;
 export const MAX_TURNS = 1_000;
 export const MAX_CROSS_INDEX_ENTRIES = 2_000;
 export const MAX_PREMISE_CHARS = 32_000;
+export const MAX_INITIAL_CHAPTER_CHARS = 60_000;
 export const MAX_ACTION_CHARS = 12_000;
 export const MAX_TTS_TEXT_CHARS = 20_000;
 export const MAX_AUDIO_BASE64_CHARS = 14_000_000;
@@ -169,8 +170,28 @@ export function validateDeduceUniverseBody(raw: unknown) {
   if (!universe.ok) return universe;
   const setting = readRequiredBoundedString(raw.setting, 'Setting', 400);
   if (!setting.ok) return setting;
-  const premise = readRequiredBoundedString(raw.premise, 'Premise', MAX_PREMISE_CHARS);
+  const premise = readOptionalBoundedString(raw.premise, 'Premise', MAX_PREMISE_CHARS);
   if (!premise.ok) return premise;
+  const initialChapter = readOptionalBoundedString(
+    raw.initialChapter,
+    'Initial chapter',
+    MAX_INITIAL_CHAPTER_CHARS,
+  );
+  if (!initialChapter.ok) return initialChapter;
+  const initialChapterTitle = readOptionalBoundedString(
+    raw.initialChapterTitle,
+    'Initial chapter title',
+    200,
+  );
+  if (!initialChapterTitle.ok) return initialChapterTitle;
+
+  if (!premise.value && !initialChapter.value) {
+    return {
+      ok: false as const,
+      error: 'Either an opening premise or an initial chapter is required.',
+    };
+  }
+
   const title = readOptionalBoundedString(raw.title, 'Title', 200);
   if (!title.ok) return title;
   const tone = readOptionalBoundedString(raw.tone, 'Tone', 200);
@@ -218,6 +239,12 @@ export function validateDeduceUniverseBody(raw: unknown) {
   const modelConfig = validateModelConfigInput(raw.modelConfig);
   if (!modelConfig.ok) return modelConfig;
 
+  const derivedPremise =
+    premise.value ||
+    (initialChapter.value
+      ? initialChapter.value.replace(/\s+/g, ' ').trim().slice(0, 500)
+      : '');
+
   return {
     ok: true as const,
     value: {
@@ -225,7 +252,9 @@ export function validateDeduceUniverseBody(raw: unknown) {
       universe: universe.value,
       setting: setting.value,
       tone: tone.value || 'Character-Driven Literary Fiction',
-      premise: premise.value,
+      premise: derivedPremise,
+      initialChapter: initialChapter.value,
+      initialChapterTitle: initialChapterTitle.value,
       seedCharacters,
       modelConfig: modelConfig.value,
     },
@@ -347,7 +376,7 @@ export function validateRewriteSceneBody(raw: unknown) {
   if (!snapshot.ok) return snapshot;
   const targetTurnId = readRequiredBoundedString(raw.targetTurnId, 'targetTurnId', 128);
   if (!targetTurnId.ok) return targetTurnId;
-  if (!ID_RE.test(targetTurnId.value)) {
+  if (!/^[a-zA-Z0-9_.:-]{1,128}$/.test(targetTurnId.value)) {
     return { ok: false as const, error: 'targetTurnId format is invalid.' };
   }
   const correctionInstruction = readOptionalBoundedString(
@@ -486,6 +515,46 @@ export function validateIllustrationPromptBody(raw: unknown) {
       chapterId: chapterId.value,
       stylePreference: stylePreference.value,
       modelConfig: modelConfig.value,
+    },
+  };
+}
+
+const VALID_ASPECT_RATIOS = new Set(['16:9', '4:3', '3:2', '1:1']);
+
+export function validateIllustrationGenerateBody(raw: unknown) {
+  const base = validateIllustrationPromptBody(raw);
+  if (!base.ok) return base;
+
+  const obj = raw as Record<string, unknown>;
+  const customPrompt = readOptionalBoundedString(obj.customPrompt, 'customPrompt', 4000);
+  if (!customPrompt.ok) return customPrompt;
+  const caption = readOptionalBoundedString(obj.caption, 'caption', 400);
+  if (!caption.ok) return caption;
+  const artStyle = readOptionalBoundedString(obj.artStyle, 'artStyle', 300);
+  if (!artStyle.ok) return artStyle;
+  const storyId = readOptionalBoundedString(obj.storyId, 'storyId', 128);
+  if (!storyId.ok) return storyId;
+
+  let aspectRatio: '16:9' | '4:3' | '3:2' | '1:1' = '16:9';
+  if (obj.aspectRatio !== undefined && obj.aspectRatio !== null && obj.aspectRatio !== '') {
+    if (typeof obj.aspectRatio !== 'string' || !VALID_ASPECT_RATIOS.has(obj.aspectRatio)) {
+      return {
+        ok: false as const,
+        error: 'aspectRatio must be one of "16:9", "4:3", "3:2", or "1:1".',
+      };
+    }
+    aspectRatio = obj.aspectRatio as '16:9' | '4:3' | '3:2' | '1:1';
+  }
+
+  return {
+    ok: true as const,
+    value: {
+      ...base.value,
+      customPrompt: customPrompt.value,
+      caption: caption.value,
+      artStyle: artStyle.value,
+      storyId: storyId.value && ID_RE.test(storyId.value) ? storyId.value : undefined,
+      aspectRatio,
     },
   };
 }

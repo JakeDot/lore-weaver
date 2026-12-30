@@ -291,7 +291,7 @@ describe('Delete buttons for stories, chapters, and scenes', () => {
     const dialog = screen.getByRole('alertdialog', {
       name: 'Confirm delete chapter',
     });
-    expect(dialog.textContent).toMatch(/preserved as ungrouped scenes/i);
+    expect(dialog.textContent).toMatch(/preserved as ungrouped turns/i);
 
     fireEvent.click(
       within(dialog).getByRole('button', { name: 'Confirm Delete' }),
@@ -306,16 +306,16 @@ describe('Delete buttons for stories, chapters, and scenes', () => {
 
     renderWorkspace(story, { onDeleteScene });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Delete scene 2' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete turn 2' }));
     const cancelDialog = screen.getByRole('alertdialog', {
-      name: 'Confirm delete scene 2',
+      name: 'Confirm delete turn 2',
     });
     fireEvent.click(within(cancelDialog).getByRole('button', { name: 'Cancel' }));
     expect(onDeleteScene).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Delete scene 2' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete turn 2' }));
     const confirmDialog = screen.getByRole('alertdialog', {
-      name: 'Confirm delete scene 2',
+      name: 'Confirm delete turn 2',
     });
     fireEvent.click(
       within(confirmDialog).getByRole('button', { name: 'Confirm Delete' }),
@@ -349,34 +349,34 @@ describe('Delete buttons for stories, chapters, and scenes', () => {
       />,
     );
 
-    // Delete chapter wrapper (scenes preserved)
+    // Delete chapter wrapper (turns preserved)
     fireEvent.click(
       screen.getByRole('button', { name: 'Delete chapter Opening Dispatch' }),
     );
     const chapDialog = screen.getByRole('alertdialog', {
       name: 'Confirm delete chapter Opening Dispatch',
     });
-    expect(chapDialog.textContent).toMatch(/preserved as ungrouped scenes/i);
+    expect(chapDialog.textContent).toMatch(/preserved as ungrouped turns/i);
     fireEvent.click(
       within(chapDialog).getByRole('button', { name: 'Confirm Delete' }),
     );
     expect(onDeleteChapter).toHaveBeenCalledWith('chap-1');
     expect(onDeleteScene).not.toHaveBeenCalled();
 
-    // Unassigned blurb row delete button
-    fireEvent.click(screen.getByRole('button', { name: 'Delete scene 3' }));
+    // Unassigned turn row delete button
+    fireEvent.click(screen.getByRole('button', { name: 'Delete turn 3' }));
     const unassignedDialog = screen.getByRole('alertdialog', {
-      name: 'Confirm delete scene 3',
+      name: 'Confirm delete turn 3',
     });
     fireEvent.click(
       within(unassignedDialog).getByRole('button', { name: 'Confirm Delete' }),
     );
     expect(onDeleteScene).toHaveBeenCalledWith('turn-3');
 
-    // Switch chapter view to blurbs to check remove-from-chapter vs delete-scene
-    fireEvent.click(screen.getByRole('button', { name: /Blurbs & Prompts/i }));
+    // Switch chapter view to turns to check remove-from-chapter vs delete-turn
+    fireEvent.click(screen.getByRole('button', { name: /Turns & Prompts/i }));
     const removeButtons = screen.getAllByRole('button', {
-      name: 'Remove blurb from chapter',
+      name: 'Remove turn from chapter',
     });
     expect(removeButtons).toHaveLength(2);
     fireEvent.click(removeButtons[0]);
@@ -389,9 +389,9 @@ describe('Delete buttons for stories, chapters, and scenes', () => {
     ]);
 
     onDeleteScene.mockClear();
-    fireEvent.click(screen.getByRole('button', { name: 'Delete scene 2' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete turn 2' }));
     const inChapterDialog = screen.getByRole('alertdialog', {
-      name: 'Confirm delete scene 2',
+      name: 'Confirm delete turn 2',
     });
     fireEvent.click(
       within(inChapterDialog).getByRole('button', { name: 'Confirm Delete' }),
@@ -407,7 +407,7 @@ describe('Delete buttons for stories, chapters, and scenes', () => {
 
     renderWorkspace(singleSceneStory, { onDeleteScene });
     expect(
-      screen.getByRole('button', { name: 'Delete scene 1' }),
+      screen.getByRole('button', { name: 'Delete turn 1' }),
     ).toBeDisabled();
   });
 });

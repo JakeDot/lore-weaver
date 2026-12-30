@@ -43,7 +43,7 @@ export const SceneInlineEditor: React.FC<SceneInlineEditorProps> = ({
       .filter(Boolean);
 
     if (paragraphs.length === 0) {
-      setError('Scene output cannot be empty. Enter at least one paragraph.');
+      setError('Turn output cannot be empty. Enter at least one paragraph.');
       return;
     }
 
@@ -75,10 +75,10 @@ export const SceneInlineEditor: React.FC<SceneInlineEditorProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-neutral-200 dark:border-[#263042]">
         <div>
           <p className="text-xs font-mono tabular-nums text-[#1D4ED8] dark:text-[#60A5FA] font-medium">
-            Editing Scene {String(turn.turnNumber).padStart(2, '0')}
+            Editing Turn {String(turn.turnNumber).padStart(2, '0')}
           </p>
           <p className="text-xs text-[#6B7280] dark:text-[#94A3B8] mt-0.5">
-            Modify the prompt, narrative output, or scene details directly.
+            Modify the prompt, narrative output, or turn details directly. Saving creates a new version.
           </p>
         </div>
 
@@ -114,7 +114,7 @@ export const SceneInlineEditor: React.FC<SceneInlineEditorProps> = ({
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div>
           <label className="block text-xs font-medium text-[#111827] dark:text-[#F1F5F9] mb-1">
-            Scene Title
+            Turn Title
           </label>
           <input
             type="text"
@@ -170,8 +170,8 @@ export const SceneInlineEditor: React.FC<SceneInlineEditorProps> = ({
           onChange={(e) => setUserAction(e.target.value)}
           placeholder={
             turn.turnNumber === 1 && openingPremise
-              ? `Optional scene prompt (defaults to opening premise: ${openingPremise.slice(0, 90)}${openingPremise.length > 90 ? '...' : ''})`
-              : 'Enter or edit the prompt/action that led to this scene (leave blank to clear)...'
+              ? `Optional turn prompt (defaults to opening premise: ${openingPremise.slice(0, 90)}${openingPremise.length > 90 ? '...' : ''})`
+              : 'Enter or edit the prompt/action that led to this turn (leave blank to clear)...'
           }
           className="w-full px-3 py-2 text-sm border border-neutral-300 dark:border-[#334155] rounded-lg bg-white dark:bg-[#111827] resize-y focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] dark:focus:ring-[#60A5FA]"
         />
@@ -190,7 +190,7 @@ export const SceneInlineEditor: React.FC<SceneInlineEditorProps> = ({
           maxLength={4000}
           value={prefixNote}
           onChange={(e) => setPrefixNote(e.target.value)}
-          placeholder="Optional author's note displayed before this scene's prose..."
+          placeholder="Optional author's note displayed before this turn's prose..."
           className="w-full px-3 py-2 text-sm border border-neutral-300 dark:border-[#334155] rounded-lg bg-white dark:bg-[#111827] resize-y focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] dark:focus:ring-[#60A5FA]"
         />
       </div>
@@ -198,7 +198,7 @@ export const SceneInlineEditor: React.FC<SceneInlineEditorProps> = ({
       <div>
         <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
           <label className="block text-xs font-medium text-[#111827] dark:text-[#F1F5F9]">
-            Scene Output (Prose)
+            Turn Output (Prose)
           </label>
           <DictaquillButton
             contextHint={contextHint}
@@ -214,7 +214,7 @@ export const SceneInlineEditor: React.FC<SceneInlineEditorProps> = ({
           required
           value={proseText}
           onChange={(e) => setProseText(e.target.value)}
-          placeholder="Write or edit the scene prose here. Separate paragraphs with a blank line."
+          placeholder="Write or edit the turn prose here. Separate paragraphs with a blank line."
           className="w-full px-3.5 py-2.5 text-[15px] leading-relaxed border border-neutral-300 dark:border-[#334155] rounded-lg bg-white dark:bg-[#111827] resize-y focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] dark:focus:ring-[#60A5FA]"
         />
         <p className="text-[11px] text-[#6B7280] dark:text-[#94A3B8] mt-1">
@@ -235,7 +235,7 @@ export const SceneInlineEditor: React.FC<SceneInlineEditorProps> = ({
           maxLength={4000}
           value={suffixNote}
           onChange={(e) => setSuffixNote(e.target.value)}
-          placeholder="Optional author's note displayed after this scene's prose..."
+          placeholder="Optional author's note displayed after this turn's prose..."
           className="w-full px-3 py-2 text-sm border border-neutral-300 dark:border-[#334155] rounded-lg bg-white dark:bg-[#111827] resize-y focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] dark:focus:ring-[#60A5FA]"
         />
       </div>

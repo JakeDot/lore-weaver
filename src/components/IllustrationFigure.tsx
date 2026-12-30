@@ -65,7 +65,9 @@ export const IllustrationFigure: React.FC<IllustrationFigureProps> = ({
                 {illustration.caption}
               </p>
             ) : (
-              <p className="text-xs text-[#6B7280] dark:text-[#94A3B8]">Uploaded illustration</p>
+              <p className="text-xs text-[#6B7280] dark:text-[#94A3B8]">
+                {illustration.source === 'generated' ? 'Generated illustration' : 'Uploaded illustration'}
+              </p>
             )}
             {illustration.artStyle && (
               <p className="text-[11px] text-[#6B7280] dark:text-[#94A3B8] mt-0.5">

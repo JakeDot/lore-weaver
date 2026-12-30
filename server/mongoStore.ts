@@ -1,24 +1,45 @@
-import { Collection, Db, MongoClient } from 'mongodb';
+import type { Readable } from 'stream';
+import { Collection, Db, GridFSBucket, MongoClient, ObjectId } from 'mongodb';
+import {
+  computeMediaSha256,
+  isAllowedImageMime,
+  MEDIA_ID_RE,
+  sanitizeMediaFilename,
+} from './mediaUtils.ts';
 import type {
+  AdminStorySummary,
+  AdminUserSummary,
   CollaborationSession,
+  CommentModerationStatus,
   CommentTargetType,
   ModelThinkingLevel,
   PublicStoryWork,
   SharedWork,
   ShareScope,
   StoryComment,
+  StoryMember,
   StoryProject,
+  StoryRole,
   StorySubscription,
   TtsVoiceName,
   UserCollection,
+  UserRole,
 } from '../src/types/story.ts';
+import { isValidReactionKey } from '../src/utils/reactions.ts';
+import type {
+  StoryReactionKey,
+  StoryReactionSummary,
+} from '../src/utils/reactions.ts';
 import {
   generateId,
   generateSessionToken,
+  getEmailLookupVariants,
   getSessionExpiresAt,
   hashPassword,
   hashSessionToken,
+  isAdmin,
   makeAuthError,
+  normalizeEmail,
   sanitizeId,
   VALID_ID_RE,
   verifyPassword,
@@ -31,6 +52,7 @@ export interface StoredUserSettings {
   username?: string;
   email: string;
   photoURL?: string;
+  role: UserRole;
   preferredModel: string;
   thinkingLevel: ModelThinkingLevel;
   preferredVoice: TtsVoiceName;
@@ -55,12 +77,59 @@ export interface CollabMembershipResult {
   displayName: string;
 }
 
+export type MediaKind = 'illustration' | 'cover' | 'upload';
+
+export interface StoredMediaMeta {
+  id: string;
+  url: string;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  sha256: string;
+  ownerUid: string | null;
+  storyId?: string;
+  kind: MediaKind;
+  createdAtMs: number;
+}
+
+export interface MediaDownloadResult {
+  meta: StoredMediaMeta;
+  stream: Readable;
+}
+
+export interface UploadMediaInput {
+  buffer: Buffer;
+  mimeType: string;
+  filename: string;
+  ownerUid?: string | null;
+  storyId?: string;
+  kind?: MediaKind;
+}
+
+interface GridFsFileDoc {
+  _id: ObjectId;
+  length: number;
+  chunkSize: number;
+  uploadDate: Date;
+  filename: string;
+  metadata?: {
+    mimeType?: string;
+    ownerUid?: string | null;
+    storyId?: string;
+    kind?: MediaKind;
+    sha256?: string;
+    sizeBytes?: number;
+    uploadedAtMs?: number;
+  };
+}
+
 interface UserDoc {
   _id: string;
   email: string;
   displayName: string;
   username?: string;
   photoURL?: string;
+  role?: UserRole;
   passwordHash: string;
   preferredModel: string;
   thinkingLevel: ModelThinkingLevel;
@@ -123,6 +192,16 @@ interface KudoDoc {
   createdAt: Date;
 }
 
+interface ReactionDoc {
+  _id: string; // `${publicId}:${reactionKey}:${actorId}`
+  storyId: string;
+  reactionKey: StoryReactionKey;
+  actorId: string;
+  ownerUid?: string;
+  isAnonymous: boolean;
+  createdAt: Date;
+}
+
 interface CommentDoc extends StoryComment {
   _id: string;
   createdAt: Date;
@@ -142,6 +221,10 @@ interface SubscriptionDoc extends StorySubscription {
   updatedAt: Date;
 }
 
+function normalizeRole(role: unknown): UserRole {
+  return role === 'admin' ? 'admin' : 'user';
+}
+
 function toPublicUser(doc: UserDoc): VerifiedUser {
   return {
     uid: doc._id,
@@ -149,6 +232,7 @@ function toPublicUser(doc: UserDoc): VerifiedUser {
     displayName: doc.displayName,
     username: doc.username,
     photoURL: doc.photoURL,
+    role: normalizeRole(doc.role),
     emailVerified: true,
   };
 }
@@ -160,6 +244,7 @@ function toPublicSettings(doc: UserDoc): StoredUserSettings {
     username: doc.username,
     email: doc.email,
     photoURL: doc.photoURL,
+    role: normalizeRole(doc.role),
     preferredModel: doc.preferredModel,
     thinkingLevel: doc.thinkingLevel,
     preferredVoice: doc.preferredVoice,
@@ -196,9 +281,60 @@ function toCollaborationSession(doc: CollaborationDoc): CollaborationSession {
   return rest;
 }
 
-function toPublicStoryWork(doc: PublicStoryDoc): PublicStoryWork {
+function sanitizePublicMembers(members?: StoryMember[]): StoryMember[] {
+  if (!Array.isArray(members)) return [];
+  return members.map(({ uid, displayName, role, addedAtMs }) => ({
+    uid,
+    displayName,
+    role,
+    addedAtMs,
+  }));
+}
+
+function getStoryRoleForMember(
+  story: { ownerUid: string; storyMembers?: StoryMember[] },
+  uid: string,
+): StoryRole | null {
+  if (story.ownerUid === uid) return 'author';
+  const entry = Array.isArray(story.storyMembers)
+    ? story.storyMembers.find((m) => m.uid === uid)
+    : undefined;
+  return entry?.role ?? null;
+}
+
+function canManageStorySettings(
+  story: { ownerUid: string; storyMembers?: StoryMember[] },
+  user: VerifiedUser | null | undefined,
+): boolean {
+  if (!user) return false;
+  if (isAdmin(user)) return true;
+  if (story.ownerUid === user.uid) return true;
+  return getStoryRoleForMember(story, user.uid) === 'author';
+}
+
+function canModerateStoryComments(
+  story: { ownerUid: string; storyMembers?: StoryMember[] },
+  user: VerifiedUser | null | undefined,
+): boolean {
+  if (!user) return false;
+  if (canManageStorySettings(story, user)) return true;
+  return getStoryRoleForMember(story, user.uid) === 'moderator';
+}
+
+function toPublicStoryWork(doc: PublicStoryDoc, includeMemberEmails = false): PublicStoryWork {
   const { _id: _ignoredId, createdAt: _c, updatedAt: _u, ...rest } = doc;
-  return rest;
+  return {
+    ...rest,
+    megaKudosCount: typeof doc.megaKudosCount === 'number' ? doc.megaKudosCount : 0,
+    reactionCounts:
+      doc.reactionCounts && typeof doc.reactionCounts === 'object' ? doc.reactionCounts : {},
+    commentModerationEnabled: doc.commentModerationEnabled === true,
+    storyMembers: includeMemberEmails
+      ? Array.isArray(doc.storyMembers)
+        ? doc.storyMembers
+        : []
+      : sanitizePublicMembers(doc.storyMembers),
+  };
 }
 
 function toComment(doc: CommentDoc): StoryComment {
@@ -268,7 +404,7 @@ export interface DataStore {
     share: Omit<SharedWork, 'ownerUid' | 'authorName' | 'createdAtMs' | 'updatedAtMs'>,
   ) => Promise<SharedWork>;
   getSharedWork: (shareId: string) => Promise<SharedWork | null>;
-  deleteSharedWork: (uid: string, shareId: string) => Promise<boolean>;
+  deleteSharedWork: (user: VerifiedUser, shareId: string) => Promise<boolean>;
 
   findExistingCollaboration: (
     uid: string,
@@ -286,7 +422,7 @@ export interface DataStore {
     collabId: string,
   ) => Promise<CollaborationSession | null>;
   getCollaborationForMember: (
-    uid: string,
+    user: VerifiedUser,
     collabId: string,
   ) => Promise<CollaborationSession | null>;
   updateCollaborationForMember: (
@@ -294,7 +430,7 @@ export interface DataStore {
     collabId: string,
     project: StoryProject,
   ) => Promise<CollaborationSession | null>;
-  deleteCollaboration: (uid: string, collabId: string) => Promise<boolean>;
+  deleteCollaboration: (user: VerifiedUser, collabId: string) => Promise<boolean>;
   verifyCollabRoomMembership: (
     collabId: string,
     user: VerifiedUser,
@@ -310,8 +446,46 @@ export interface DataStore {
       'id' | 'ownerUid' | 'authorName' | 'kudosCount' | 'commentCount' | 'createdAtMs' | 'updatedAtMs'
     > | null,
   ) => Promise<PublicStoryWork | null>;
+  deletePublicStory: (user: VerifiedUser, publicId: string) => Promise<boolean>;
+  updatePublicStorySettings: (
+    user: VerifiedUser,
+    publicId: string,
+    patch: { commentModerationEnabled?: boolean },
+  ) => Promise<PublicStoryWork | null>;
+  listStoryMembers: (
+    user: VerifiedUser,
+    publicId: string,
+  ) => Promise<StoryMember[] | null>;
+  upsertStoryMemberByEmail: (
+    actor: VerifiedUser,
+    publicId: string,
+    email: string,
+    role: StoryRole,
+  ) => Promise<StoryMember[] | null>;
+  removeStoryMember: (
+    actor: VerifiedUser,
+    publicId: string,
+    targetUid: string,
+  ) => Promise<StoryMember[] | null>;
 
-  listStoryComments: (publicId: string) => Promise<StoryComment[]>;
+  listAllUsers: () => Promise<AdminUserSummary[]>;
+  updateUserRole: (
+    actor: VerifiedUser,
+    targetUid: string,
+    nextRole: UserRole,
+  ) => Promise<AdminUserSummary>;
+  listAllStories: () => Promise<AdminStorySummary[]>;
+  getAnyStory: (
+    ownerUid: string,
+    storyId: string,
+  ) => Promise<{ ownerUid: string; story: StoryProject } | null>;
+  upsertAnyStory: (ownerUid: string, story: StoryProject) => Promise<StoryProject>;
+  deleteAnyStory: (ownerUid: string, storyId: string) => Promise<boolean>;
+
+  listStoryComments: (
+    publicId: string,
+    viewer?: VerifiedUser | null,
+  ) => Promise<StoryComment[]>;
   addStoryComment: (
     user: VerifiedUser,
     publicId: string,
@@ -323,6 +497,12 @@ export interface DataStore {
       chapterOrSceneLabel?: string;
       parentCommentId?: string;
     },
+  ) => Promise<StoryComment | null>;
+  moderateStoryComment: (
+    actor: VerifiedUser,
+    publicId: string,
+    commentId: string,
+    status: CommentModerationStatus,
   ) => Promise<StoryComment | null>;
   deleteStoryComment: (
     user: VerifiedUser,
@@ -336,6 +516,16 @@ export interface DataStore {
     kudoId: string,
     ownerUid: string | null,
   ) => Promise<number | null>;
+  getStoryReactions: (
+    publicId: string,
+    actorId: string | null,
+  ) => Promise<StoryReactionSummary | null>;
+  toggleStoryReaction: (
+    publicId: string,
+    reactionKey: StoryReactionKey,
+    actorId: string,
+    ownerUid: string | null,
+  ) => Promise<StoryReactionSummary | null>;
 
   listCollections: (uid: string) => Promise<UserCollection[]>;
   upsertCollection: (uid: string, item: UserCollection) => Promise<UserCollection>;
@@ -345,26 +535,66 @@ export interface DataStore {
   upsertSubscription: (uid: string, item: StorySubscription) => Promise<StorySubscription>;
   deleteSubscription: (uid: string, storyId: string) => Promise<void>;
 
+  uploadMedia: (input: UploadMediaInput) => Promise<StoredMediaMeta>;
+  getMedia: (mediaId: string) => Promise<MediaDownloadResult | null>;
+  listMediaForUser: (uid: string) => Promise<StoredMediaMeta[]>;
+  deleteMedia: (user: VerifiedUser, mediaId: string) => Promise<boolean>;
+  getDb?: () => Promise<Db | null>;
+
   close: () => Promise<void>;
 }
 
 export class MongoDataStore implements DataStore {
-  private readonly uri: string;
+  private uri: string;
   private readonly dbName: string;
   private client: MongoClient | null = null;
   private db: Db | null = null;
   private connectPromise: Promise<Db> | null = null;
+  private initPromise: Promise<void> | null = null;
 
   constructor(uri: string, dbName = 'folio_and_canon') {
     this.uri = uri.trim();
     this.dbName = dbName.trim() || 'folio_and_canon';
   }
 
+  setUri(uri: string): void {
+    this.uri = uri.trim();
+  }
+
+  setInitPromise(promise: Promise<void> | null): void {
+    if (!promise) {
+      this.initPromise = null;
+      return;
+    }
+    const tracked = promise.finally(() => {
+      if (this.initPromise === tracked) {
+        this.initPromise = null;
+      }
+    });
+    this.initPromise = tracked;
+  }
+
   isConfigured(): boolean {
-    return Boolean(this.uri);
+    return Boolean(this.uri || this.initPromise);
+  }
+
+  async getDb(): Promise<Db | null> {
+    if (!this.isConfigured()) return null;
+    try {
+      return await this.ensureDb();
+    } catch {
+      return null;
+    }
   }
 
   private async ensureDb(): Promise<Db> {
+    if (!this.uri && this.initPromise) {
+      try {
+        await this.initPromise;
+      } catch {
+        // Background initialization failure is logged by the runtime; fall through to 503 if still unconfigured
+      }
+    }
     if (!this.uri) {
       throw makeAuthError(
         'MongoDB is not configured on the server. Set MONGODB_URI to enable accounts and cloud sync.',
@@ -378,6 +608,8 @@ export class MongoDataStore implements DataStore {
         const client = new MongoClient(this.uri, {
           maxPoolSize: 10,
           serverSelectionTimeoutMS: 8000,
+          connectTimeoutMS: 8000,
+          socketTimeoutMS: 30000,
         });
         await client.connect();
         const db = client.db(this.dbName);
@@ -402,12 +634,16 @@ export class MongoDataStore implements DataStore {
             .collection<CommentDoc>('publicStoryComments')
             .createIndex({ storyId: 1, createdAtMs: 1 }),
           db.collection<KudoDoc>('publicStoryKudos').createIndex({ storyId: 1 }),
+          db.collection<ReactionDoc>('publicStoryReactions').createIndex({ storyId: 1 }),
           db
             .collection<CollectionDoc>('collections')
             .createIndex({ ownerUid: 1, updatedAtMs: -1 }),
           db
             .collection<SubscriptionDoc>('subscriptions')
             .createIndex({ ownerUid: 1, updatedAtMs: -1 }),
+          db
+            .collection('media.files')
+            .createIndex({ 'metadata.ownerUid': 1, uploadDate: -1 }),
         ]);
         this.client = client;
         this.db = db;
@@ -434,8 +670,9 @@ export class MongoDataStore implements DataStore {
     const users = this.col<UserDoc>(db, 'users');
     const sessions = this.col<SessionDoc>(db, 'sessions');
 
-    const normalizedEmail = input.email.trim().toLowerCase();
-    const existing = await users.findOne({ email: { $eq: normalizedEmail } });
+    const normalizedEmail = normalizeEmail(input.email);
+    const lookupVariants = getEmailLookupVariants(normalizedEmail);
+    const existing = await users.findOne({ email: { $in: lookupVariants } });
     if (existing) {
       throw makeAuthError('An account with that email already exists.', 409, 'email_taken');
     }
@@ -454,6 +691,7 @@ export class MongoDataStore implements DataStore {
       email: normalizedEmail,
       displayName: cleanDisplayName,
       username: cleanUsername,
+      role: 'user',
       passwordHash: hashPassword(input.password),
       preferredModel: 'gemini-4-hydrogen',
       thinkingLevel: 'HIGH',
@@ -489,8 +727,12 @@ export class MongoDataStore implements DataStore {
     const users = this.col<UserDoc>(db, 'users');
     const sessions = this.col<SessionDoc>(db, 'sessions');
 
-    const normalizedEmail = input.email.trim().toLowerCase();
-    const doc = await users.findOne({ email: { $eq: normalizedEmail } });
+    if (typeof input.password !== 'string' || !input.password.trim()) {
+      throw makeAuthError('Email and password are required.', 400, 'invalid_request');
+    }
+    const normalizedEmail = normalizeEmail(input.email);
+    const lookupVariants = getEmailLookupVariants(normalizedEmail);
+    const doc = await users.findOne({ email: { $in: lookupVariants } });
     if (!doc || !verifyPassword(input.password, doc.passwordHash)) {
       throw makeAuthError('Invalid email or password.', 401, 'invalid_credentials');
     }
@@ -689,13 +931,13 @@ export class MongoDataStore implements DataStore {
     return doc ? toSharedWork(doc) : null;
   }
 
-  async deleteSharedWork(uid: string, shareId: string): Promise<boolean> {
+  async deleteSharedWork(user: VerifiedUser, shareId: string): Promise<boolean> {
     if (!VALID_ID_RE.test(shareId)) return false;
     const db = await this.ensureDb();
-    const res = await this.col<SharedWorkDoc>(db, 'sharedWorks').deleteOne({
-      _id: { $eq: shareId },
-      ownerUid: { $eq: uid },
-    });
+    const filter = isAdmin(user)
+      ? { _id: { $eq: shareId } }
+      : { _id: { $eq: shareId }, ownerUid: { $eq: user.uid } };
+    const res = await this.col<SharedWorkDoc>(db, 'sharedWorks').deleteOne(filter);
     return res.deletedCount > 0;
   }
 
@@ -786,7 +1028,7 @@ export class MongoDataStore implements DataStore {
   }
 
   async getCollaborationForMember(
-    uid: string,
+    user: VerifiedUser,
     collabId: string,
   ): Promise<CollaborationSession | null> {
     if (!VALID_ID_RE.test(collabId)) return null;
@@ -795,7 +1037,7 @@ export class MongoDataStore implements DataStore {
       _id: { $eq: collabId },
     });
     if (!doc) return null;
-    if (doc.ownerUid !== uid && !doc.members?.[uid]) {
+    if (!isAdmin(user) && doc.ownerUid !== user.uid && !doc.members?.[user.uid]) {
       throw makeAuthError(
         'Join this collaboration room first to access its manuscript.',
         403,
@@ -815,7 +1057,7 @@ export class MongoDataStore implements DataStore {
     const col = this.col<CollaborationDoc>(db, 'collaborations');
     const existing = await col.findOne({ _id: { $eq: collabId } });
     if (!existing) return null;
-    if (existing.ownerUid !== user.uid && !existing.members?.[user.uid]) {
+    if (!isAdmin(user) && existing.ownerUid !== user.uid && !existing.members?.[user.uid]) {
       throw makeAuthError('You are not a member of this collaboration room.', 403, 'forbidden');
     }
 
@@ -837,13 +1079,13 @@ export class MongoDataStore implements DataStore {
     return updated ? toCollaborationSession(updated) : null;
   }
 
-  async deleteCollaboration(uid: string, collabId: string): Promise<boolean> {
+  async deleteCollaboration(user: VerifiedUser, collabId: string): Promise<boolean> {
     if (!VALID_ID_RE.test(collabId)) return false;
     const db = await this.ensureDb();
-    const res = await this.col<CollaborationDoc>(db, 'collaborations').deleteOne({
-      _id: { $eq: collabId },
-      ownerUid: { $eq: uid },
-    });
+    const filter = isAdmin(user)
+      ? { _id: { $eq: collabId } }
+      : { _id: { $eq: collabId }, ownerUid: { $eq: user.uid } };
+    const res = await this.col<CollaborationDoc>(db, 'collaborations').deleteOne(filter);
     return res.deletedCount > 0;
   }
 
@@ -874,15 +1116,14 @@ export class MongoDataStore implements DataStore {
       };
     }
 
-    if (doc.ownerUid === user.uid) {
+    if (doc.ownerUid === user.uid || isAdmin(user)) {
       return {
         authorized: true,
-        role: 'owner',
+        role: doc.ownerUid === user.uid ? 'owner' : 'editor',
         displayName: (
-          doc.ownerName ||
-          user.username ||
-          user.displayName ||
-          'Author'
+          doc.ownerUid === user.uid
+            ? doc.ownerName || user.username || user.displayName || 'Author'
+            : user.username || user.displayName || 'Admin'
         ).slice(0, 120),
       };
     }
@@ -897,7 +1138,7 @@ export class MongoDataStore implements DataStore {
       .sort({ updatedAtMs: -1 })
       .limit(200)
       .toArray();
-    return docs.map(toPublicStoryWork);
+    return docs.map((doc) => toPublicStoryWork(doc));
   }
 
   async getPublicStory(publicId: string): Promise<PublicStoryWork | null> {
@@ -923,25 +1164,38 @@ export class MongoDataStore implements DataStore {
     const db = await this.ensureDb();
     const col = this.col<PublicStoryDoc>(db, 'publicStories');
     const existing = await col.findOne({ _id: { $eq: publicId } });
-    if (existing && existing.ownerUid !== user.uid) {
+    if (existing && existing.ownerUid !== user.uid && !isAdmin(user)) {
       throw makeAuthError('You do not own this public story listing.', 403, 'forbidden');
     }
 
     if (!story || story.isPrivate) {
-      await col.deleteOne({ _id: { $eq: publicId }, ownerUid: { $eq: user.uid } });
+      const filter = isAdmin(user)
+        ? { _id: { $eq: publicId } }
+        : { _id: { $eq: publicId }, ownerUid: { $eq: user.uid } };
+      await col.deleteOne(filter);
       return null;
     }
 
     const now = new Date();
+    // Preserve original owner/author when an admin edits someone else's public story
+    const preservedOwnerUid = existing ? existing.ownerUid : user.uid;
+    const preservedAuthorName = existing
+      ? existing.authorName
+      : (user.username || user.displayName || 'Author').slice(0, 120);
+
     const payload: PublicStoryDoc = stripUndefined({
       ...story,
       _id: publicId,
       id: publicId,
-      ownerUid: user.uid,
-      authorName: (user.username || user.displayName || 'Author').slice(0, 120),
+      ownerUid: preservedOwnerUid,
+      authorName: preservedAuthorName,
       isPrivate: false,
       kudosCount: existing?.kudosCount ?? 0,
+      megaKudosCount: existing?.megaKudosCount ?? 0,
+      reactionCounts: existing?.reactionCounts ?? {},
       commentCount: existing?.commentCount ?? 0,
+      commentModerationEnabled: existing?.commentModerationEnabled ?? false,
+      storyMembers: existing?.storyMembers ?? [],
       createdAtMs: existing?.createdAtMs ?? now.getTime(),
       updatedAtMs: now.getTime(),
       createdAt: existing?.createdAt ?? now,
@@ -952,14 +1206,215 @@ export class MongoDataStore implements DataStore {
     return toPublicStoryWork(payload);
   }
 
-  async listStoryComments(publicId: string): Promise<StoryComment[]> {
+  async deletePublicStory(user: VerifiedUser, publicId: string): Promise<boolean> {
+    if (!VALID_ID_RE.test(publicId)) return false;
+    const db = await this.ensureDb();
+    const col = this.col<PublicStoryDoc>(db, 'publicStories');
+    const existing = await col.findOne({ _id: { $eq: publicId } });
+    if (!existing) return false;
+    if (existing.ownerUid !== user.uid && !isAdmin(user)) {
+      throw makeAuthError('You do not own this public story listing.', 403, 'forbidden');
+    }
+    const res = await col.deleteOne({ _id: { $eq: publicId } });
+    if (res.deletedCount > 0) {
+      await Promise.all([
+        this.col<CommentDoc>(db, 'publicStoryComments').deleteMany({
+          storyId: { $eq: publicId },
+        }),
+        this.col<KudoDoc>(db, 'publicStoryKudos').deleteMany({
+          storyId: { $eq: publicId },
+        }),
+        this.col<ReactionDoc>(db, 'publicStoryReactions').deleteMany({
+          storyId: { $eq: publicId },
+        }),
+      ]);
+      return true;
+    }
+    return false;
+  }
+
+  async updatePublicStorySettings(
+    user: VerifiedUser,
+    publicId: string,
+    patch: { commentModerationEnabled?: boolean },
+  ): Promise<PublicStoryWork | null> {
+    if (!VALID_ID_RE.test(publicId)) return null;
+    const db = await this.ensureDb();
+    const col = this.col<PublicStoryDoc>(db, 'publicStories');
+    const existing = await col.findOne({ _id: { $eq: publicId } });
+    if (!existing) return null;
+    if (!canManageStorySettings(existing, user)) {
+      throw makeAuthError(
+        'Only the story author or an administrator can change moderation settings.',
+        403,
+        'forbidden',
+      );
+    }
+
+    const setFields: Record<string, unknown> = { updatedAt: new Date() };
+    if (typeof patch.commentModerationEnabled === 'boolean') {
+      setFields.commentModerationEnabled = patch.commentModerationEnabled;
+    }
+
+    const updated = await col.findOneAndUpdate(
+      { _id: { $eq: publicId } },
+      { $set: setFields },
+      { returnDocument: 'after' },
+    );
+    return updated ? toPublicStoryWork(updated) : null;
+  }
+
+  async listStoryMembers(
+    user: VerifiedUser,
+    publicId: string,
+  ): Promise<StoryMember[] | null> {
+    if (!VALID_ID_RE.test(publicId)) return null;
+    const db = await this.ensureDb();
+    const existing = await this.col<PublicStoryDoc>(db, 'publicStories').findOne({
+      _id: { $eq: publicId },
+    });
+    if (!existing) return null;
+    const canViewEmails = canManageStorySettings(existing, user);
+    return canViewEmails
+      ? Array.isArray(existing.storyMembers)
+        ? existing.storyMembers
+        : []
+      : sanitizePublicMembers(existing.storyMembers);
+  }
+
+  async upsertStoryMemberByEmail(
+    actor: VerifiedUser,
+    publicId: string,
+    email: string,
+    role: StoryRole,
+  ): Promise<StoryMember[] | null> {
+    if (!VALID_ID_RE.test(publicId)) return null;
+    const db = await this.ensureDb();
+    const col = this.col<PublicStoryDoc>(db, 'publicStories');
+    const existing = await col.findOne({ _id: { $eq: publicId } });
+    if (!existing) return null;
+    if (!canManageStorySettings(existing, actor)) {
+      throw makeAuthError(
+        'Only the story author or an administrator can manage story roles.',
+        403,
+        'forbidden',
+      );
+    }
+    if (role === 'author' && existing.ownerUid !== actor.uid && !isAdmin(actor)) {
+      throw makeAuthError(
+        'Only the primary owner or an administrator can assign co-authors.',
+        403,
+        'forbidden',
+      );
+    }
+
+    const normalizedEmail = normalizeEmail(email);
+    const lookupVariants = getEmailLookupVariants(normalizedEmail);
+    const targetUser = await this.col<UserDoc>(db, 'users').findOne({
+      email: { $in: lookupVariants },
+    });
+    if (!targetUser) {
+      throw makeAuthError('No registered account found with that email address.', 404, 'user_not_found');
+    }
+    if (targetUser._id === existing.ownerUid) {
+      throw makeAuthError('The primary story owner already holds the author role.', 400, 'owner_role_fixed');
+    }
+
+    const currentMembers = Array.isArray(existing.storyMembers) ? existing.storyMembers : [];
+    const nextMember: StoryMember = {
+      uid: targetUser._id,
+      displayName: (targetUser.username || targetUser.displayName || 'Member').slice(0, 120),
+      email: targetUser.email,
+      role,
+      addedAtMs: Date.now(),
+    };
+    const nextMembers = [
+      ...currentMembers.filter((m) => m.uid !== targetUser._id),
+      nextMember,
+    ];
+
+    await col.updateOne(
+      { _id: { $eq: publicId } },
+      { $set: { storyMembers: nextMembers, updatedAt: new Date() } },
+    );
+    return nextMembers;
+  }
+
+  async removeStoryMember(
+    actor: VerifiedUser,
+    publicId: string,
+    targetUid: string,
+  ): Promise<StoryMember[] | null> {
+    if (!VALID_ID_RE.test(publicId) || !VALID_ID_RE.test(targetUid)) return null;
+    const db = await this.ensureDb();
+    const col = this.col<PublicStoryDoc>(db, 'publicStories');
+    const existing = await col.findOne({ _id: { $eq: publicId } });
+    if (!existing) return null;
+    if (!canManageStorySettings(existing, actor)) {
+      throw makeAuthError(
+        'Only the story author or an administrator can manage story roles.',
+        403,
+        'forbidden',
+      );
+    }
+    const currentMembers = Array.isArray(existing.storyMembers) ? existing.storyMembers : [];
+    const target = currentMembers.find((m) => m.uid === targetUid);
+    if (target?.role === 'author' && existing.ownerUid !== actor.uid && !isAdmin(actor)) {
+      throw makeAuthError(
+        'Only the primary owner or an administrator can remove a co-author.',
+        403,
+        'forbidden',
+      );
+    }
+
+    const nextMembers = currentMembers.filter((m) => m.uid !== targetUid);
+    await col.updateOne(
+      { _id: { $eq: publicId } },
+      { $set: { storyMembers: nextMembers, updatedAt: new Date() } },
+    );
+    return nextMembers;
+  }
+
+  private async recalculateApprovedCommentCount(db: Db, publicId: string): Promise<number> {
+    const count = await this.col<CommentDoc>(db, 'publicStoryComments').countDocuments({
+      storyId: { $eq: publicId },
+      moderationStatus: { $nin: ['pending', 'rejected'] },
+    });
+    await this.col<PublicStoryDoc>(db, 'publicStories').updateOne(
+      { _id: { $eq: publicId } },
+      { $set: { commentCount: count } },
+    );
+    return count;
+  }
+
+  async listStoryComments(
+    publicId: string,
+    viewer?: VerifiedUser | null,
+  ): Promise<StoryComment[]> {
     if (!VALID_ID_RE.test(publicId)) return [];
     const db = await this.ensureDb();
-    const docs = await this.col<CommentDoc>(db, 'publicStoryComments')
-      .find({ storyId: { $eq: publicId } })
-      .sort({ createdAtMs: 1 })
-      .toArray();
-    return docs.map(toComment);
+    const [story, docs] = await Promise.all([
+      this.col<PublicStoryDoc>(db, 'publicStories').findOne({ _id: { $eq: publicId } }),
+      this.col<CommentDoc>(db, 'publicStoryComments')
+        .find({ storyId: { $eq: publicId } })
+        .sort({ createdAtMs: 1 })
+        .toArray(),
+    ]);
+
+    const viewerCanModerate = story ? canModerateStoryComments(story, viewer) : isAdmin(viewer);
+    const filtered = viewerCanModerate
+      ? docs
+      : docs.filter((c) => {
+          const status = c.moderationStatus ?? 'approved';
+          if (status === 'approved') return true;
+          if (status === 'pending' && viewer && c.authorUid === viewer.uid) return true;
+          return false;
+        });
+
+    return filtered.map((c) => ({
+      ...toComment(c),
+      moderationStatus: c.moderationStatus ?? 'approved',
+    }));
   }
 
   async addStoryComment(
@@ -980,6 +1435,42 @@ export class MongoDataStore implements DataStore {
     const story = await storiesCol.findOne({ _id: { $eq: publicId } });
     if (!story) return null;
 
+    // Resolve commenter's authoritative story-level badge on the server
+    let authorStoryRole: StoryRole | 'admin' | undefined;
+    if (isAdmin(user)) {
+      authorStoryRole = 'admin';
+    } else {
+      const explicitRole = getStoryRoleForMember(story, user.uid);
+      if (explicitRole) {
+        authorStoryRole = explicitRole;
+      } else {
+        const sub = await this.col<SubscriptionDoc>(db, 'subscriptions').findOne({
+          _id: { $eq: `${user.uid}:${publicId}` },
+        });
+        if (sub) authorStoryRole = 'subscriber';
+      }
+    }
+
+    const requiresModeration =
+      story.commentModerationEnabled === true && !canModerateStoryComments(story, user);
+    const moderationStatus: CommentModerationStatus = requiresModeration ? 'pending' : 'approved';
+
+    let verifiedParentId: string | undefined;
+    const rawParentId = payload.parentCommentId?.trim().slice(0, 128);
+    if (rawParentId && VALID_ID_RE.test(rawParentId)) {
+      const parent = await this.col<CommentDoc>(db, 'publicStoryComments').findOne({
+        _id: { $eq: rawParentId },
+        storyId: { $eq: publicId },
+      });
+      if (
+        parent &&
+        ((parent.moderationStatus ?? 'approved') === 'approved' ||
+          canModerateStoryComments(story, user))
+      ) {
+        verifiedParentId = parent._id;
+      }
+    }
+
     const now = new Date();
     const commentId = generateId('cm');
     const doc: CommentDoc = stripUndefined({
@@ -988,12 +1479,14 @@ export class MongoDataStore implements DataStore {
       storyId: publicId,
       authorUid: user.uid,
       authorName: (user.username || user.displayName || 'Reader').slice(0, 120),
+      authorStoryRole,
       body: payload.body.trim().slice(0, 4000),
       targetType: payload.targetType,
       targetId: payload.targetId?.trim().slice(0, 128),
       targetLabel: payload.targetLabel?.trim().slice(0, 200),
       chapterOrSceneLabel: payload.chapterOrSceneLabel?.trim().slice(0, 200),
-      parentCommentId: payload.parentCommentId?.trim().slice(0, 128),
+      parentCommentId: verifiedParentId,
+      moderationStatus,
       storyIsPrivate: story.isPrivate === true,
       createdAtMs: now.getTime(),
       updatedAtMs: now.getTime(),
@@ -1002,11 +1495,50 @@ export class MongoDataStore implements DataStore {
     });
 
     await this.col<CommentDoc>(db, 'publicStoryComments').insertOne(doc);
-    await storiesCol.updateOne(
-      { _id: { $eq: publicId } },
-      { $inc: { commentCount: 1 } },
-    );
+    if (moderationStatus === 'approved') {
+      await this.recalculateApprovedCommentCount(db, publicId);
+    }
     return toComment(doc);
+  }
+
+  async moderateStoryComment(
+    actor: VerifiedUser,
+    publicId: string,
+    commentId: string,
+    status: CommentModerationStatus,
+  ): Promise<StoryComment | null> {
+    if (!VALID_ID_RE.test(publicId) || !VALID_ID_RE.test(commentId)) return null;
+    const db = await this.ensureDb();
+    const story = await this.col<PublicStoryDoc>(db, 'publicStories').findOne({
+      _id: { $eq: publicId },
+    });
+    if (!story) return null;
+    if (!canModerateStoryComments(story, actor)) {
+      throw makeAuthError(
+        'Only the story author, moderators, or an administrator can moderate comments.',
+        403,
+        'forbidden',
+      );
+    }
+
+    const now = new Date();
+    const updated = await this.col<CommentDoc>(db, 'publicStoryComments').findOneAndUpdate(
+      { _id: { $eq: commentId }, storyId: { $eq: publicId } },
+      {
+        $set: {
+          moderationStatus: status,
+          moderatedByUid: actor.uid,
+          moderatedByName: (actor.username || actor.displayName || 'Moderator').slice(0, 120),
+          moderatedAtMs: now.getTime(),
+          updatedAtMs: now.getTime(),
+          updatedAt: now,
+        },
+      },
+      { returnDocument: 'after' },
+    );
+    if (!updated) return null;
+    await this.recalculateApprovedCommentCount(db, publicId);
+    return toComment(updated);
   }
 
   async deleteStoryComment(
@@ -1025,9 +1557,9 @@ export class MongoDataStore implements DataStore {
     ]);
     if (!comment) return false;
 
-    const isOwner = story?.ownerUid === user.uid;
+    const isModerator = story ? canModerateStoryComments(story, user) : isAdmin(user);
     const isAuthor = comment.authorUid === user.uid;
-    if (!isOwner && !isAuthor) {
+    if (!isModerator && !isAuthor) {
       throw makeAuthError('You can only delete your own comments.', 403, 'forbidden');
     }
 
@@ -1036,18 +1568,14 @@ export class MongoDataStore implements DataStore {
       storyId: { $eq: publicId },
     });
     if (res.deletedCount > 0 && story) {
-      const nextCount = Math.max(0, (story.commentCount ?? 1) - 1);
-      await storiesCol.updateOne(
-        { _id: { $eq: publicId } },
-        { $set: { commentCount: nextCount } },
-      );
+      await this.recalculateApprovedCommentCount(db, publicId);
       return true;
     }
     return false;
   }
 
   async hasGivenKudo(publicId: string, kudoId: string): Promise<boolean> {
-    if (!VALID_ID_RE.test(publicId) || !VALID_ID_RE.test(kudoId)) return false;
+    if (!VALID_ID_RE.test(publicId) || !/^[a-zA-Z0-9_-]{1,140}$/.test(kudoId)) return false;
     const db = await this.ensureDb();
     const doc = await this.col<KudoDoc>(db, 'publicStoryKudos').findOne({
       _id: { $eq: `${publicId}:${kudoId}` },
@@ -1060,7 +1588,7 @@ export class MongoDataStore implements DataStore {
     kudoId: string,
     ownerUid: string | null,
   ): Promise<number | null> {
-    if (!VALID_ID_RE.test(publicId) || !VALID_ID_RE.test(kudoId)) return null;
+    if (!VALID_ID_RE.test(publicId) || !/^[a-zA-Z0-9_-]{1,140}$/.test(kudoId)) return null;
     const db = await this.ensureDb();
     const storiesCol = this.col<PublicStoryDoc>(db, 'publicStories');
     const story = await storiesCol.findOne({ _id: { $eq: publicId } });
@@ -1091,6 +1619,103 @@ export class MongoDataStore implements DataStore {
       { returnDocument: 'after' },
     );
     return updated?.kudosCount ?? (story.kudosCount ?? 0) + 1;
+  }
+
+  async getStoryReactions(
+    publicId: string,
+    actorId: string | null,
+  ): Promise<StoryReactionSummary | null> {
+    if (!VALID_ID_RE.test(publicId)) return null;
+    const db = await this.ensureDb();
+    const story = await this.col<PublicStoryDoc>(db, 'publicStories').findOne({
+      _id: { $eq: publicId },
+    });
+    if (!story) return null;
+
+    const reactionsCol = this.col<ReactionDoc>(db, 'publicStoryReactions');
+    const myReactions: StoryReactionKey[] = [];
+    if (actorId && /^[a-zA-Z0-9_-]{1,140}$/.test(actorId)) {
+      const mine = await reactionsCol
+        .find({ storyId: { $eq: publicId }, actorId: { $eq: actorId } })
+        .toArray();
+      for (const r of mine) {
+        if (isValidReactionKey(r.reactionKey)) {
+          myReactions.push(r.reactionKey);
+        }
+      }
+    }
+
+    const counts: Record<string, number> = {};
+    if (story.reactionCounts && typeof story.reactionCounts === 'object') {
+      for (const [k, v] of Object.entries(story.reactionCounts)) {
+        if (isValidReactionKey(k) && typeof v === 'number' && v > 0) {
+          counts[k] = v;
+        }
+      }
+    }
+    return {
+      counts,
+      myReactions,
+      megaKudosCount: Math.max(0, story.megaKudosCount ?? counts.mega_kudos ?? 0),
+    };
+  }
+
+  async toggleStoryReaction(
+    publicId: string,
+    reactionKey: StoryReactionKey,
+    actorId: string,
+    ownerUid: string | null,
+  ): Promise<StoryReactionSummary | null> {
+    if (
+      !VALID_ID_RE.test(publicId) ||
+      !/^[a-zA-Z0-9_-]{1,140}$/.test(actorId) ||
+      !isValidReactionKey(reactionKey)
+    ) {
+      return null;
+    }
+    const db = await this.ensureDb();
+    const storiesCol = this.col<PublicStoryDoc>(db, 'publicStories');
+    const story = await storiesCol.findOne({ _id: { $eq: publicId } });
+    if (!story) return null;
+
+    const reactionsCol = this.col<ReactionDoc>(db, 'publicStoryReactions');
+    const docId = `${publicId}:${reactionKey}:${actorId}`;
+    const existing = await reactionsCol.findOne({ _id: { $eq: docId } });
+
+    if (existing) {
+      await reactionsCol.deleteOne({ _id: { $eq: docId } });
+    } else {
+      try {
+        await reactionsCol.insertOne(
+          stripUndefined({
+            _id: docId,
+            storyId: publicId,
+            reactionKey,
+            actorId,
+            ownerUid: ownerUid ?? undefined,
+            isAnonymous: !ownerUid,
+            createdAt: new Date(),
+          }),
+        );
+      } catch (err) {
+        if ((err as { code?: number })?.code !== 11000) throw err;
+      }
+    }
+
+    // Recompute exact reaction count from source documents so counts can never drift negative
+    const keyCount = await reactionsCol.countDocuments({
+      storyId: { $eq: publicId },
+      reactionKey: { $eq: reactionKey },
+    });
+    const setFields: Record<string, unknown> = {
+      [`reactionCounts.${reactionKey}`]: keyCount,
+    };
+    if (reactionKey === 'mega_kudos') {
+      setFields.megaKudosCount = keyCount;
+    }
+    await storiesCol.updateOne({ _id: { $eq: publicId } }, { $set: setFields });
+
+    return this.getStoryReactions(publicId, actorId);
   }
 
   async listCollections(uid: string): Promise<UserCollection[]> {
@@ -1216,7 +1841,488 @@ export class MongoDataStore implements DataStore {
     });
   }
 
+  async listAllUsers(): Promise<AdminUserSummary[]> {
+    const db = await this.ensureDb();
+    const [users, stories] = await Promise.all([
+      this.col<UserDoc>(db, 'users')
+        .find({}, { projection: { passwordHash: 0 } })
+        .sort({ createdAt: 1 })
+        .toArray(),
+      this.col<StoryDoc>(db, 'stories')
+        .find({}, { projection: { ownerUid: 1 } })
+        .toArray(),
+    ]);
+    const counts = new Map<string, number>();
+    for (const s of stories) {
+      counts.set(s.ownerUid, (counts.get(s.ownerUid) ?? 0) + 1);
+    }
+    return users.map((u) => ({
+      uid: u._id,
+      email: u.email,
+      displayName: u.displayName,
+      username: u.username,
+      role: normalizeRole(u.role),
+      createdAtMs: u.createdAt instanceof Date ? u.createdAt.getTime() : Date.now(),
+      storyCount: counts.get(u._id) ?? 0,
+    }));
+  }
+
+  async updateUserRole(
+    actor: VerifiedUser,
+    targetUid: string,
+    nextRole: UserRole,
+  ): Promise<AdminUserSummary> {
+    if (!isAdmin(actor)) {
+      throw makeAuthError('Administrator access is required.', 403, 'forbidden');
+    }
+    if (!VALID_ID_RE.test(targetUid)) {
+      throw makeAuthError('Invalid user ID.', 400, 'invalid_id');
+    }
+    const role: UserRole = nextRole === 'admin' ? 'admin' : 'user';
+    const db = await this.ensureDb();
+    const usersCol = this.col<UserDoc>(db, 'users');
+    const target = await usersCol.findOne({ _id: { $eq: targetUid } });
+    if (!target) {
+      throw makeAuthError('User account not found.', 404, 'not_found');
+    }
+    if (normalizeRole(target.role) === 'admin' && role !== 'admin') {
+      if (targetUid === actor.uid) {
+        throw makeAuthError('You cannot remove your own administrator role.', 400, 'cannot_demote_self');
+      }
+      const adminCount = await usersCol.countDocuments({ role: { $eq: 'admin' } });
+      if (adminCount <= 1) {
+        throw makeAuthError('At least one administrator account must remain.', 400, 'last_admin');
+      }
+    }
+
+    const updated = await usersCol.findOneAndUpdate(
+      { _id: { $eq: targetUid } },
+      { $set: { role, updatedAt: new Date() } },
+      { returnDocument: 'after', projection: { passwordHash: 0 } },
+    );
+    if (!updated) {
+      throw makeAuthError('User account not found.', 404, 'not_found');
+    }
+    const storyCount = await this.col<StoryDoc>(db, 'stories').countDocuments({
+      ownerUid: { $eq: targetUid },
+    });
+    return {
+      uid: updated._id,
+      email: updated.email,
+      displayName: updated.displayName,
+      username: updated.username,
+      role: normalizeRole(updated.role),
+      createdAtMs: updated.createdAt instanceof Date ? updated.createdAt.getTime() : Date.now(),
+      storyCount,
+    };
+  }
+
+  async listAllStories(): Promise<AdminStorySummary[]> {
+    const db = await this.ensureDb();
+    const [stories, users] = await Promise.all([
+      this.col<StoryDoc>(db, 'stories')
+        .find(
+          {},
+          {
+            projection: {
+              ownerUid: 1,
+              storyId: 1,
+              publicStoryId: 1,
+              title: 1,
+              universe: 1,
+              isPrivate: 1,
+              turns: 1,
+              chapters: 1,
+              clientUpdatedAt: 1,
+            },
+          },
+        )
+        .sort({ clientUpdatedAt: -1 })
+        .limit(500)
+        .toArray(),
+      this.col<UserDoc>(db, 'users')
+        .find({}, { projection: { email: 1, displayName: 1, username: 1 } })
+        .toArray(),
+    ]);
+    const userMap = new Map(users.map((u) => [u._id, u]));
+    return stories.map((s) => {
+      const owner = userMap.get(s.ownerUid);
+      return {
+        ownerUid: s.ownerUid,
+        ownerEmail: owner?.email ?? 'unknown',
+        ownerDisplayName: owner?.username || owner?.displayName || 'Unknown Author',
+        storyId: s.storyId,
+        publicStoryId: s.publicStoryId,
+        title: s.title || 'Untitled Story',
+        universe: s.universe || '',
+        isPrivate: s.isPrivate === true,
+        turnCount: Array.isArray(s.turns) ? s.turns.length : 0,
+        chapterCount: Array.isArray(s.chapters) ? s.chapters.length : 0,
+        updatedAt: typeof s.clientUpdatedAt === 'number' ? s.clientUpdatedAt : Date.now(),
+      };
+    });
+  }
+
+  async getAnyStory(
+    ownerUid: string,
+    storyId: string,
+  ): Promise<{ ownerUid: string; story: StoryProject } | null> {
+    if (!VALID_ID_RE.test(ownerUid) || !VALID_ID_RE.test(storyId)) return null;
+    const db = await this.ensureDb();
+    const doc = await this.col<StoryDoc>(db, 'stories').findOne({
+      _id: { $eq: `${ownerUid}:${storyId}` },
+      ownerUid: { $eq: ownerUid },
+    });
+    if (!doc) return null;
+    return { ownerUid: doc.ownerUid, story: toStoryProject(doc) };
+  }
+
+  async upsertAnyStory(ownerUid: string, story: StoryProject): Promise<StoryProject> {
+    if (!VALID_ID_RE.test(ownerUid)) {
+      throw makeAuthError('Invalid owner ID.', 400, 'invalid_id');
+    }
+    return this.upsertStory(ownerUid, story);
+  }
+
+  async deleteAnyStory(ownerUid: string, storyId: string): Promise<boolean> {
+    if (!VALID_ID_RE.test(ownerUid) || !VALID_ID_RE.test(storyId)) return false;
+    const db = await this.ensureDb();
+    const safeStoryId = sanitizeId(storyId, 'story');
+    const storiesCol = this.col<StoryDoc>(db, 'stories');
+    const existing = await storiesCol.findOne({
+      _id: { $eq: `${ownerUid}:${safeStoryId}` },
+      ownerUid: { $eq: ownerUid },
+    });
+    const res = await storiesCol.deleteOne({
+      _id: { $eq: `${ownerUid}:${safeStoryId}` },
+      ownerUid: { $eq: ownerUid },
+    });
+
+    // Also remove any linked public story listing and its comments/kudos
+    const pubCol = this.col<PublicStoryDoc>(db, 'publicStories');
+    const linkedPublics = await pubCol
+      .find(
+        existing?.publicStoryId && VALID_ID_RE.test(existing.publicStoryId)
+          ? {
+              $or: [
+                { _id: { $eq: existing.publicStoryId } },
+                { ownerUid: { $eq: ownerUid }, sourceStoryId: { $eq: safeStoryId } },
+              ],
+            }
+          : { ownerUid: { $eq: ownerUid }, sourceStoryId: { $eq: safeStoryId } },
+      )
+      .toArray();
+
+    for (const pub of linkedPublics) {
+      await Promise.all([
+        pubCol.deleteOne({ _id: { $eq: pub._id } }),
+        this.col<CommentDoc>(db, 'publicStoryComments').deleteMany({
+          storyId: { $eq: pub._id },
+        }),
+        this.col<KudoDoc>(db, 'publicStoryKudos').deleteMany({
+          storyId: { $eq: pub._id },
+        }),
+        this.col<ReactionDoc>(db, 'publicStoryReactions').deleteMany({
+          storyId: { $eq: pub._id },
+        }),
+      ]);
+    }
+
+    return res.deletedCount > 0 || linkedPublics.length > 0;
+  }
+
+  async upsertSeedAdminUser(input: {
+    email: string;
+    password: string;
+    displayName?: string;
+    username?: string;
+  }): Promise<VerifiedUser> {
+    const db = await this.ensureDb();
+    const users = this.col<UserDoc>(db, 'users');
+    const normalizedEmail = normalizeEmail(input.email);
+    const lookupVariants = getEmailLookupVariants(normalizedEmail);
+    const existing = await users.findOne({ email: { $in: lookupVariants } });
+    if (existing) {
+      const updates: Record<string, unknown> = {};
+      if (existing.role !== 'admin') updates.role = 'admin';
+      if (existing.email !== normalizedEmail) updates.email = normalizedEmail;
+      if (Object.keys(updates).length > 0) {
+        updates.updatedAt = new Date();
+        const updated = await users.findOneAndUpdate(
+          { _id: { $eq: existing._id } },
+          { $set: updates },
+          { returnDocument: 'after' },
+        );
+        return toPublicUser(updated ?? existing);
+      }
+      return toPublicUser(existing);
+    }
+
+    const uid = generateId('u-admin');
+    const now = new Date();
+    const cleanUsername = input.username?.trim().slice(0, 40) || 'Admin';
+    const cleanDisplayName = input.displayName?.trim().slice(0, 120) || 'Archive Administrator';
+    const doc: UserDoc = {
+      _id: uid,
+      email: normalizedEmail,
+      displayName: cleanDisplayName,
+      username: cleanUsername,
+      role: 'admin',
+      passwordHash: hashPassword(input.password),
+      preferredModel: 'gemini-4-hydrogen',
+      thinkingLevel: 'HIGH',
+      preferredVoice: 'Charon',
+      autoPlayNarration: false,
+      allowedModels: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    await users.insertOne(stripUndefined(doc));
+    return toPublicUser(doc);
+  }
+
+  async seedSampleStory(
+    owner: VerifiedUser,
+    story: StoryProject,
+    publicMeta: {
+      publicId: string;
+      authorName: string;
+      kudosCount: number;
+      comments: StoryComment[];
+      wordCount: number;
+      updatedAtMs: number;
+    },
+  ): Promise<void> {
+    const db = await this.ensureDb();
+    const storyId = sanitizeId(story.id, 'story');
+    const docId = `${owner.uid}:${storyId}`;
+    const storiesCol = this.col<StoryDoc>(db, 'stories');
+    const existingStory = await storiesCol.findOne({ _id: { $eq: docId } });
+    if (!existingStory) {
+      await this.upsertStory(owner.uid, {
+        ...story,
+        id: storyId,
+        publicStoryId: publicMeta.publicId,
+        isPrivate: false,
+        updatedAt: publicMeta.updatedAtMs,
+      });
+    }
+
+    const publicId = sanitizeId(publicMeta.publicId, 'pub');
+    const pubCol = this.col<PublicStoryDoc>(db, 'publicStories');
+    const existingPub = await pubCol.findOne({ _id: { $eq: publicId } });
+    if (!existingPub) {
+      const now = new Date(publicMeta.updatedAtMs);
+      const payload: PublicStoryDoc = stripUndefined({
+        _id: publicId,
+        id: publicId,
+        ownerUid: owner.uid,
+        sourceStoryId: storyId,
+        authorName: publicMeta.authorName,
+        title: story.title,
+        universe: story.universe,
+        setting: story.setting,
+        tone: story.tone,
+        premise: story.premise,
+        prefixNote: story.prefixNote,
+        suffixNote: story.suffixNote,
+        coverImage: story.coverImage,
+        isPrivate: false,
+        tags: story.tags ?? {
+          rating: 'Teen And Up Audiences',
+          warnings: ['No Archive Warnings Apply'],
+          categories: ['Gen'],
+          fandoms: [story.universe],
+          relationships: [],
+          characters: [],
+          freeforms: [],
+        },
+        turns: story.turns,
+        chapters: story.chapters ?? [],
+        characters: story.characters,
+        wordCount: publicMeta.wordCount,
+        kudosCount: publicMeta.kudosCount,
+        commentCount: publicMeta.comments.length,
+        isLocalSeed: true,
+        createdAtMs: publicMeta.updatedAtMs,
+        updatedAtMs: publicMeta.updatedAtMs,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await pubCol.insertOne(payload);
+
+      if (publicMeta.comments.length > 0) {
+        const commentsCol = this.col<CommentDoc>(db, 'publicStoryComments');
+        for (const c of publicMeta.comments) {
+          const existingComment = await commentsCol.findOne({ _id: { $eq: c.id } });
+          if (!existingComment) {
+            await commentsCol.insertOne(
+              stripUndefined({
+                ...c,
+                _id: c.id,
+                storyId: publicId,
+                createdAt: new Date(c.createdAtMs),
+                updatedAt: new Date(c.updatedAtMs),
+              }),
+            );
+          }
+        }
+      }
+    }
+  }
+
+  private getMediaBucket(db: Db): GridFSBucket {
+    return new GridFSBucket(db, {
+      bucketName: 'media',
+      chunkSizeBytes: 255 * 1024,
+    });
+  }
+
+  private toStoredMediaMeta(doc: GridFsFileDoc): StoredMediaMeta {
+    const id = doc._id.toHexString();
+    const rawMime = doc.metadata?.mimeType;
+    const mimeType = isAllowedImageMime(rawMime) ? rawMime : 'application/octet-stream';
+    const rawKind = doc.metadata?.kind;
+    const kind: MediaKind =
+      rawKind === 'illustration' || rawKind === 'cover' || rawKind === 'upload'
+        ? rawKind
+        : 'upload';
+    const sizeBytes =
+      typeof doc.metadata?.sizeBytes === 'number' && Number.isFinite(doc.metadata.sizeBytes)
+        ? doc.metadata.sizeBytes
+        : doc.length;
+    const createdAtMs =
+      typeof doc.metadata?.uploadedAtMs === 'number' && Number.isFinite(doc.metadata.uploadedAtMs)
+        ? doc.metadata.uploadedAtMs
+        : doc.uploadDate instanceof Date
+          ? doc.uploadDate.getTime()
+          : Date.now();
+
+    return {
+      id,
+      url: `/api/media/${id}`,
+      filename: doc.filename || `media-${id}`,
+      mimeType,
+      sizeBytes,
+      sha256: typeof doc.metadata?.sha256 === 'string' ? doc.metadata.sha256 : id,
+      ownerUid: typeof doc.metadata?.ownerUid === 'string' ? doc.metadata.ownerUid : null,
+      storyId: typeof doc.metadata?.storyId === 'string' ? doc.metadata.storyId : undefined,
+      kind,
+      createdAtMs,
+    };
+  }
+
+  async uploadMedia(input: UploadMediaInput): Promise<StoredMediaMeta> {
+    const db = await this.ensureDb();
+    const bucket = this.getMediaBucket(db);
+    const safeMime = isAllowedImageMime(input.mimeType) ? input.mimeType : 'image/png';
+    const safeFilename = sanitizeMediaFilename(input.filename, safeMime);
+    const sha256 = computeMediaSha256(input.buffer);
+    const uploadedAtMs = Date.now();
+    const kind: MediaKind =
+      input.kind === 'illustration' || input.kind === 'cover' || input.kind === 'upload'
+        ? input.kind
+        : 'upload';
+    const safeStoryId =
+      typeof input.storyId === 'string' && VALID_ID_RE.test(input.storyId.trim())
+        ? input.storyId.trim()
+        : undefined;
+    const ownerUid =
+      typeof input.ownerUid === 'string' && input.ownerUid.trim() ? input.ownerUid.trim() : null;
+
+    const uploadStream = bucket.openUploadStream(safeFilename, {
+      metadata: stripUndefined({
+        mimeType: safeMime,
+        ownerUid,
+        storyId: safeStoryId,
+        kind,
+        sha256,
+        sizeBytes: input.buffer.length,
+        uploadedAtMs,
+      }),
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      uploadStream.on('finish', () => resolve());
+      uploadStream.on('error', (err) => reject(err));
+      uploadStream.end(input.buffer);
+    });
+
+    const id = uploadStream.id.toHexString();
+    return {
+      id,
+      url: `/api/media/${id}`,
+      filename: safeFilename,
+      mimeType: safeMime,
+      sizeBytes: input.buffer.length,
+      sha256,
+      ownerUid,
+      storyId: safeStoryId,
+      kind,
+      createdAtMs: uploadedAtMs,
+    };
+  }
+
+  async getMedia(mediaId: string): Promise<MediaDownloadResult | null> {
+    if (!MEDIA_ID_RE.test(mediaId) || !ObjectId.isValid(mediaId)) {
+      return null;
+    }
+    const db = await this.ensureDb();
+    const objectId = new ObjectId(mediaId);
+    const doc = await db.collection<GridFsFileDoc>('media.files').findOne({
+      _id: { $eq: objectId },
+    });
+    if (!doc) return null;
+
+    const bucket = this.getMediaBucket(db);
+    const stream = bucket.openDownloadStream(objectId);
+    return {
+      meta: this.toStoredMediaMeta(doc),
+      stream,
+    };
+  }
+
+  async listMediaForUser(uid: string): Promise<StoredMediaMeta[]> {
+    const db = await this.ensureDb();
+    const docs = await db
+      .collection<GridFsFileDoc>('media.files')
+      .find({ 'metadata.ownerUid': { $eq: uid } })
+      .sort({ uploadDate: -1 })
+      .limit(200)
+      .toArray();
+    return docs.map((d) => this.toStoredMediaMeta(d));
+  }
+
+  async deleteMedia(user: VerifiedUser, mediaId: string): Promise<boolean> {
+    if (!MEDIA_ID_RE.test(mediaId) || !ObjectId.isValid(mediaId)) {
+      return false;
+    }
+    const db = await this.ensureDb();
+    const objectId = new ObjectId(mediaId);
+    const doc = await db.collection<GridFsFileDoc>('media.files').findOne({
+      _id: { $eq: objectId },
+    });
+    if (!doc) return false;
+
+    const ownerUid = doc.metadata?.ownerUid ?? null;
+    if (!isAdmin(user) && (!ownerUid || ownerUid !== user.uid)) {
+      throw makeAuthError(
+        'You do not have permission to delete this media file.',
+        403,
+        'forbidden',
+      );
+    }
+
+    const bucket = this.getMediaBucket(db);
+    await bucket.delete(objectId);
+    return true;
+  }
+
   async close(): Promise<void> {
+    if (this.initPromise) {
+      await this.initPromise.catch(() => {});
+      this.initPromise = null;
+    }
     if (this.client) {
       await this.client.close();
       this.client = null;
@@ -1233,7 +2339,11 @@ export function getMongoUri(): string {
 }
 
 export function isMongoConfigured(): boolean {
-  return Boolean(getMongoUri());
+  return Boolean(getMongoUri() || defaultStore?.isConfigured());
+}
+
+export function setDefaultMongoStore(store: MongoDataStore | null): void {
+  defaultStore = store;
 }
 
 export function getDefaultMongoStore(): MongoDataStore {

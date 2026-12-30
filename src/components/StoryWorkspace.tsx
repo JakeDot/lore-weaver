@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowRight,
+  BarChart3,
   BookOpen,
   Check,
   CheckCircle2,
@@ -15,6 +16,7 @@ import {
   FileText,
   Flag,
   GitBranch,
+  GitMerge,
   ImagePlus,
   Loader2,
   Pause,
@@ -23,6 +25,7 @@ import {
   RotateCcw,
   Save,
   Share2,
+  Sparkles,
   Square,
   Tag,
   Trash2,
@@ -41,6 +44,7 @@ import {
   StoryIllustration,
   StoryProject,
   StoryTurn,
+  TurnVersionSource,
   UserCollection,
 } from '../types/story';
 import { downloadSceneHtml } from '../utils/htmlExport';
@@ -70,6 +74,10 @@ import { StoryFloatingBar } from './StoryFloatingBar';
 import { StoryTurnSearchBar } from './StoryTurnSearchBar';
 import { WorkspaceTab } from './TopNav';
 import { TtsPlayerBar } from './TtsPlayerBar';
+import { TurnVersionMenu } from './TurnVersionMenu';
+import { AiBranchSuggestionsModal } from './AiBranchSuggestionsModal';
+import { StoryPollsModal } from './StoryPollsModal';
+import { GitMergeModal } from './GitMergeModal';
 
 function renderHighlightedText(text: string, terms: string[]): React.ReactNode {
   if (!terms.length || !text) return text;
@@ -121,13 +129,16 @@ interface StoryWorkspaceProps {
   onCorrectTurn: (
     updatedTurn: StoryTurn,
     newLoreCorrection?: Omit<CrossIndexEntry, 'id'>,
+    versionMeta?: { source: TurnVersionSource; summary?: string },
   ) => void;
+  onSwitchTurnVersion?: (turnId: string, versionId: string) => void;
   onUpdateTurnIllustration: (
     turnId: string,
     illustration: StoryIllustration | null,
   ) => void;
   isRewritingScene: boolean;
   rewriteError: string | null;
+  onDismissRewriteError?: () => void;
   onRewriteTurn: (payload: RewriteCorrectionPayload) => Promise<boolean>;
   modelConfig: ModelConfig;
   onChangeModelConfig: (next: ModelConfig) => void;
@@ -185,9 +196,11 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
   onRunAuditAndOpen,
   onOpenHtmlExport,
   onCorrectTurn,
+  onSwitchTurnVersion,
   onUpdateTurnIllustration,
   isRewritingScene,
   rewriteError,
+  onDismissRewriteError,
   onRewriteTurn,
   modelConfig,
   onChangeModelConfig,
@@ -240,6 +253,9 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
     useState<IllustrationTarget | null>(null);
   const [selectedSceneId, setSelectedSceneId] = useState<string | null>(null);
   const [selectedChapterIdx, setSelectedChapterIdx] = useState(0);
+  const [showAiSuggestions, setShowAiSuggestions] = useState(false);
+  const [showPolls, setShowPolls] = useState(false);
+  const [showGitMerge, setShowGitMerge] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [characterFilter, setCharacterFilter] = useState('');
   const [filterStream, setFilterStream] = useState(true);
@@ -358,7 +374,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
     if (unassigned.length > 0) {
       groups.push({
         id: `${project.id}-unassigned`,
-        title: 'Recent Unassigned Scenes',
+        title: 'Recent Unassigned Turns',
         summary: '',
         prefixNote: undefined as string | undefined,
         suffixNote: undefined as string | undefined,
@@ -368,6 +384,11 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
     }
     return groups;
   }, [project.chapters, project.turns, project.id]);
+
+  const savePointIdSet = useMemo(
+    () => new Set(project.savePoints.map((sp) => sp.id)),
+    [project.savePoints],
+  );
 
   const activeSceneIndex = useMemo(() => {
     if (project.turns.length === 0) return 0;
@@ -395,7 +416,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
       return {
         scope: 'scene',
         targetId: activeSceneTurn.id,
-        targetLabel: `Scene ${String(activeSceneTurn.turnNumber).padStart(2, '0')} — ${activeSceneTurn.sceneTitle}`,
+        targetLabel: `Turn ${String(activeSceneTurn.turnNumber).padStart(2, '0')} — ${activeSceneTurn.sceneTitle}`,
       };
     }
     if (
@@ -603,7 +624,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
     e.preventDefault();
     const label =
       quickSaveLabel.trim() ||
-      `Scene ${String(latestTurn?.turnNumber ?? 1).padStart(2, '0')} — ${
+      `Turn ${String(latestTurn?.turnNumber ?? 1).padStart(2, '0')} — ${
         latestTurn?.sceneTitle ?? 'Checkpoint'
       }`;
     onCreateSavePoint(label);
@@ -847,6 +868,33 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
               </button>
             )}
           </div>
+
+          <button
+            type="button"
+            onClick={() => setShowAiSuggestions(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#374151] dark:text-[#E2E8F0] hover:bg-neutral-100 dark:hover:bg-[#1E293B] border border-neutral-300 dark:border-[#334155] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[#1D4ED8] dark:text-[#60A5FA]" />
+            Branch Forks
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowPolls(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#374151] dark:text-[#E2E8F0] hover:bg-neutral-100 dark:hover:bg-[#1E293B] border border-neutral-300 dark:border-[#334155] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <BarChart3 className="w-3.5 h-3.5 text-[#1D4ED8] dark:text-[#60A5FA]" />
+            Reader Polls
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowGitMerge(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#374151] dark:text-[#E2E8F0] hover:bg-neutral-100 dark:hover:bg-[#1E293B] border border-neutral-300 dark:border-[#334155] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <GitMerge className="w-3.5 h-3.5 text-[#1D4ED8] dark:text-[#60A5FA]" />
+            Git Merge
+          </button>
           {onDeleteStory && (
             <button
               type="button"
@@ -1035,7 +1083,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
             />
           )}
 
-          {/* View Mode Toggle: Current Scene / Chapters / Full Story */}
+          {/* View Mode Toggle: Current Turn / Chapters / Full Story */}
           <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-[#111827] border border-neutral-200 dark:border-[#263042] rounded-xl px-4 py-2.5">
             <div
               role="group"
@@ -1044,7 +1092,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
             >
               {(
                 [
-                  { id: 'scene', label: 'Current Scene' },
+                  { id: 'scene', label: 'Current Turn' },
                   { id: 'chapters', label: 'Chapters' },
                   { id: 'story', label: 'Full Story' },
                 ] as const
@@ -1073,13 +1121,13 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                     const prev = project.turns[Math.max(0, activeSceneIndex - 1)];
                     if (prev) setSelectedSceneId(prev.id);
                   }}
-                  aria-label="Previous scene"
+                  aria-label="Previous turn"
                   className="p-1.5 border border-neutral-300 dark:border-[#334155] rounded-md disabled:opacity-40 hover:bg-neutral-50 dark:hover:bg-[#1E293B] cursor-pointer"
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
                 </button>
                 <span className="font-mono text-[#111827] dark:text-[#F1F5F9] tabular-nums">
-                  Scene {activeSceneIndex + 1} of {project.turns.length}
+                  Turn {activeSceneIndex + 1} of {project.turns.length}
                 </span>
                 <button
                   type="button"
@@ -1091,7 +1139,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                       ];
                     if (next) setSelectedSceneId(next.id);
                   }}
-                  aria-label="Next scene"
+                  aria-label="Next turn"
                   className="p-1.5 border border-neutral-300 dark:border-[#334155] rounded-md disabled:opacity-40 hover:bg-neutral-50 dark:hover:bg-[#1E293B] cursor-pointer"
                 >
                   <ChevronRight className="w-3.5 h-3.5" />
@@ -1146,7 +1194,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                       )
                     }
                     aria-label={`Delete chapter ${activeChapterGroup.title}`}
-                    title="Delete chapter wrapper (keeps all underlying scenes)"
+                    title="Delete chapter wrapper (keeps all underlying turns)"
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#6B7280] dark:text-[#94A3B8] hover:text-[#DC2626] dark:hover:text-[#FCA5A5] hover:bg-[#FEF2F2] dark:hover:bg-[#450A0A]/45 border border-neutral-200 dark:border-[#263042] hover:border-[#FECACA] dark:hover:border-[#991B1B] rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Trash2 className="w-3 h-3" />
@@ -1168,7 +1216,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                 className="px-4 py-3 bg-[#FEF2F2] dark:bg-[#450A0A]/45 border border-[#FECACA] dark:border-[#7F1D1D]/70 rounded-xl flex flex-wrap items-center justify-between gap-3"
               >
                 <p className="text-sm text-[#991B1B] dark:text-[#FCA5A5]">
-                  Delete <span className="font-semibold">{activeChapterGroup.title}</span>? All underlying scenes will be preserved as ungrouped scenes.
+                  Delete <span className="font-semibold">{activeChapterGroup.title}</span>? All underlying turns will be preserved as ungrouped turns.
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
@@ -1187,7 +1235,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                       setEditingChapterNotesId(null);
                       setSelectedChapterIdx(0);
                       onDeleteChapter(id);
-                      setSaveToast(`Deleted ${title}. Scenes kept as ungrouped scenes.`);
+                      setSaveToast(`Deleted ${title}. Turns kept as ungrouped turns.`);
                       setTimeout(() => setSaveToast(null), 2800);
                     }}
                     className="px-3 py-1.5 text-xs font-medium text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
@@ -1329,11 +1377,11 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
             {displayedTurns.length === 0 && hasActiveFilter && (
               <div className="bg-white dark:bg-[#111827] border border-neutral-200 dark:border-[#263042] rounded-xl p-8 text-center space-y-3">
                 <p className="text-base font-semibold text-[#111827] dark:text-[#F1F5F9]">
-                  No scenes match your current search
+                  No turns match your current search
                 </p>
                 <p className="text-sm text-[#4B5563] dark:text-[#CBD5E1]">
-                  Try a scene number (like <span className="font-mono">#1</span>), a
-                  character name, a scene title, or another keyword.
+                  Try a turn number (like <span className="font-mono">#1</span>), a
+                  character name, a turn title, or another keyword.
                 </p>
                 <button
                   type="button"
@@ -1382,8 +1430,8 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
               const isTtsPlaying = isTtsActive && speech.isPlaying;
               const ttsItem = {
                 key: ttsKey,
-                label: `Scene ${String(turn.turnNumber).padStart(2, '0')} — ${turn.sceneTitle}`,
-                text: `Scene ${turn.turnNumber}: ${turn.sceneTitle}.\n\n${turn.prose.join('\n\n')}`,
+                label: `Turn ${String(turn.turnNumber).padStart(2, '0')} — ${turn.sceneTitle}`,
+                text: `Turn ${turn.turnNumber}: ${turn.sceneTitle}.\n\n${turn.prose.join('\n\n')}`,
                 tone: project.tone,
               };
               const isTtsReady = speech.isItemReady(ttsItem);
@@ -1421,12 +1469,15 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                     <SceneInlineEditor
                       turn={turn}
                       openingPremise={project.premise}
-                      contextHint={`${project.universe}. Scene ${turn.turnNumber}: ${turn.sceneTitle}`}
+                      contextHint={`${project.universe}. Turn ${turn.turnNumber}: ${turn.sceneTitle}`}
                       onSave={(updatedTurn) => {
-                        onCorrectTurn(updatedTurn);
+                        onCorrectTurn(updatedTurn, undefined, {
+                          source: 'manual_edit',
+                          summary: 'Inline manual edit',
+                        });
                         setEditingTurnId(null);
                         setSaveToast(
-                          `Saved edits to Scene ${String(updatedTurn.turnNumber).padStart(2, '0')}`,
+                          `Saved new version of Turn ${String(updatedTurn.turnNumber).padStart(2, '0')}`,
                         );
                         setTimeout(() => setSaveToast(null), 2600);
                       }}
@@ -1434,7 +1485,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                     />
                   ) : (
                     <>
-                      {/* Scene Header */}
+                      {/* Turn Header */}
                       <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-neutral-100 dark:border-[#1E293B]">
                         <div className="min-w-0 flex-1">
                           <p className="text-xs font-mono tabular-nums text-[#6B7280] dark:text-[#94A3B8]">
@@ -1446,7 +1497,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                                 <span aria-hidden="true">·</span>{' '}
                               </>
                             )}
-                            Scene {String(turn.turnNumber).padStart(2, '0')}{' '}
+                            Turn {String(turn.turnNumber).padStart(2, '0')}{' '}
                             <span aria-hidden="true">·</span> {turn.location}{' '}
                             <span aria-hidden="true">·</span> {turn.inStoryTime}
                           </p>
@@ -1461,17 +1512,17 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                             onClick={() => speech.togglePlay(ttsItem)}
                             aria-label={
                               isTtsLoading
-                                ? `Synthesizing audio for scene ${turn.turnNumber}`
+                                ? `Synthesizing audio for turn ${turn.turnNumber}`
                                 : isTtsPlaying
-                                  ? `Pause narration for scene ${turn.turnNumber}`
-                                  : `Listen to scene ${turn.turnNumber}`
+                                  ? `Pause narration for turn ${turn.turnNumber}`
+                                  : `Listen to turn ${turn.turnNumber}`
                             }
                             title={
                               isTtsReady
                                 ? 'Narration ready — click to play immediately'
                                 : isTtsPrecomputing
                                   ? 'Pre-computing narration in background...'
-                                  : 'Read scene aloud (Text-to-Speech)'
+                                  : 'Read turn aloud (Text-to-Speech)'
                             }
                             data-narration-status={
                               isTtsReady
@@ -1506,8 +1557,8 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                           <button
                             type="button"
                             onClick={() => setLoreTarget({ kind: 'scene', turn })}
-                            aria-label={`View lore for scene ${turn.turnNumber}`}
-                            title="View scene lore and continuity facts"
+                            aria-label={`View lore for turn ${turn.turnNumber}`}
+                            title="View turn lore and continuity facts"
                             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#4B5563] dark:text-[#CBD5E1] hover:text-[#1D4ED8] dark:hover:text-[#93C5FD] hover:bg-[#F8FAFC] dark:hover:bg-[#1E293B] border border-neutral-200 dark:border-[#263042] hover:border-[#BFDBFE] dark:hover:border-[#3B82F6]/70 rounded-lg transition-colors whitespace-nowrap shrink-0"
                           >
                             <BookOpen className="w-3.5 h-3.5" />
@@ -1518,8 +1569,8 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                             onClick={() =>
                               setIllustrationTarget({ kind: 'scene', turn })
                             }
-                            aria-label={`Illustration studio for scene ${turn.turnNumber}`}
-                            title="Generate illustration prompt or upload scene artwork"
+                            aria-label={`Illustration studio for turn ${turn.turnNumber}`}
+                            title="Generate or upload turn illustration"
                             className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium border rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                               turn.illustration
                                 ? 'text-[#1D4ED8] dark:text-[#60A5FA] bg-[#EFF6FF] dark:bg-[#172554]/55 border-[#BFDBFE] dark:border-[#1E40AF]/70'
@@ -1532,8 +1583,8 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                           <button
                             type="button"
                             onClick={() => setEditingTurnId(turn.id)}
-                            aria-label={`Edit scene ${turn.turnNumber} prompt or output`}
-                            title="Edit scene prompt or narrative output freely"
+                            aria-label={`Edit turn ${turn.turnNumber} prompt or output`}
+                            title="Edit turn prompt or narrative output freely"
                             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#4B5563] dark:text-[#CBD5E1] hover:text-[#1D4ED8] dark:hover:text-[#93C5FD] hover:bg-[#F8FAFC] dark:hover:bg-[#1E293B] border border-neutral-200 dark:border-[#263042] hover:border-[#BFDBFE] dark:hover:border-[#3B82F6]/70 rounded-lg transition-colors whitespace-nowrap shrink-0"
                           >
                             <Pencil className="w-3.5 h-3.5" />
@@ -1542,22 +1593,44 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                           <button
                             type="button"
                             onClick={() => setFlaggingTurn(turn)}
-                            aria-label={`Flag scene ${turn.turnNumber} for manual correction`}
-                            title="Flag missed inconsistency or rewrite with AI"
-                            className="p-1.5 text-[#6B7280] dark:text-[#94A3B8] hover:text-[#B45309] dark:hover:text-[#FCD34D] hover:bg-[#FFFBEB] dark:hover:bg-[#451A03]/60 border border-neutral-200 dark:border-[#263042] hover:border-[#FDE68A] dark:hover:border-[#B45309] rounded-lg transition-colors"
+                            aria-label={`Correct turn ${turn.turnNumber}`}
+                            title="Flag missed inconsistency or rewrite turn with AI"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#4B5563] dark:text-[#CBD5E1] hover:text-[#B45309] dark:hover:text-[#FCD34D] hover:bg-[#FFFBEB] dark:hover:bg-[#451A03]/60 border border-neutral-200 dark:border-[#263042] hover:border-[#FDE68A] dark:hover:border-[#B45309] rounded-lg transition-colors whitespace-nowrap shrink-0"
                           >
                             <Flag className="w-3.5 h-3.5" />
+                            Correct
                           </button>
+                          {onSwitchTurnVersion && (
+                            <TurnVersionMenu
+                              turn={turn}
+                              savePointIds={savePointIdSet}
+                              onSelectVersion={(versionId, version) => {
+                                onSwitchTurnVersion(turn.id, versionId);
+                                setSaveToast(
+                                  `Switched Turn ${String(turn.turnNumber).padStart(2, '0')} to v${version.versionNumber}`,
+                                );
+                                setTimeout(() => setSaveToast(null), 2600);
+                              }}
+                              onRestoreSavePoint={(savePointId, version) => {
+                                onRestoreSavePoint(savePointId);
+                                setSaveToast(
+                                  `Restored Save Point for Turn ${String(turn.turnNumber).padStart(2, '0')} (v${version.versionNumber})`,
+                                );
+                                setTimeout(() => setSaveToast(null), 2800);
+                              }}
+                              onOpenSavePoints={() => onNavigateTab('save-points')}
+                            />
+                          )}
                           <button
                             type="button"
                             disabled={isPersisting}
                             onClick={() =>
                               void handlePersist(
-                                `Scene ${String(turn.turnNumber).padStart(2, '0')}`,
+                                `Turn ${String(turn.turnNumber).padStart(2, '0')}`,
                               )
                             }
-                            aria-label={`Save scene ${turn.turnNumber} to Firestore`}
-                            title="Save scene to Firestore & browser storage"
+                            aria-label={`Save turn ${turn.turnNumber}`}
+                            title="Save turn to cloud & browser storage"
                             className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-[#4B5563] dark:text-[#CBD5E1] hover:text-[#1D4ED8] dark:hover:text-[#93C5FD] hover:bg-[#F8FAFC] dark:hover:bg-[#1E293B] border border-neutral-200 dark:border-[#263042] hover:border-[#BFDBFE] dark:hover:border-[#3B82F6]/70 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
                           >
                             <Save className="w-3.5 h-3.5" />
@@ -1566,8 +1639,8 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                           <button
                             type="button"
                             onClick={() => onShareScene(turn)}
-                            aria-label={`Share scene ${turn.turnNumber}`}
-                            title="Share scene via Firestore link"
+                            aria-label={`Share turn ${turn.turnNumber}`}
+                            title="Share turn via link"
                             className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-[#4B5563] dark:text-[#CBD5E1] hover:text-[#1D4ED8] dark:hover:text-[#93C5FD] hover:bg-[#F8FAFC] dark:hover:bg-[#1E293B] border border-neutral-200 dark:border-[#263042] hover:border-[#BFDBFE] dark:hover:border-[#3B82F6]/70 rounded-lg transition-colors whitespace-nowrap shrink-0"
                           >
                             <Share2 className="w-3.5 h-3.5" />
@@ -1580,8 +1653,8 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                               setSaveToast(`Saved ${filename}`);
                               setTimeout(() => setSaveToast(null), 2600);
                             }}
-                            aria-label={`Download scene ${turn.turnNumber} HTML`}
-                            title="Download scene as HTML"
+                            aria-label={`Download turn ${turn.turnNumber} HTML`}
+                            title="Download turn as HTML"
                             className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-[#4B5563] dark:text-[#CBD5E1] hover:text-[#1D4ED8] dark:hover:text-[#93C5FD] hover:bg-[#F8FAFC] dark:hover:bg-[#1E293B] border border-neutral-200 dark:border-[#263042] hover:border-[#BFDBFE] dark:hover:border-[#3B82F6]/70 rounded-lg transition-colors whitespace-nowrap shrink-0"
                           >
                             <Download className="w-3.5 h-3.5" />
@@ -1594,8 +1667,8 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                               setSaveToast(`Saved ${filename}`);
                               setTimeout(() => setSaveToast(null), 2600);
                             }}
-                            aria-label={`Download scene ${turn.turnNumber} PDF`}
-                            title="Download scene as PDF"
+                            aria-label={`Download turn ${turn.turnNumber} PDF`}
+                            title="Download turn as PDF"
                             className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-[#4B5563] dark:text-[#CBD5E1] hover:text-[#1D4ED8] dark:hover:text-[#93C5FD] hover:bg-[#F8FAFC] dark:hover:bg-[#1E293B] border border-neutral-200 dark:border-[#263042] hover:border-[#BFDBFE] dark:hover:border-[#3B82F6]/70 rounded-lg transition-colors whitespace-nowrap shrink-0"
                           >
                             <FileText className="w-3.5 h-3.5" />
@@ -1620,11 +1693,11 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                                   prev === turn.id ? null : turn.id,
                                 )
                               }
-                              aria-label={`Delete scene ${turn.turnNumber}`}
+                              aria-label={`Delete turn ${turn.turnNumber}`}
                               title={
                                 project.turns.length <= 1
-                                  ? 'A story must keep at least one scene'
-                                  : `Delete Scene ${String(turn.turnNumber).padStart(2, '0')}`
+                                  ? 'A story must keep at least one turn'
+                                  : `Delete Turn ${String(turn.turnNumber).padStart(2, '0')}`
                               }
                               className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-[#6B7280] dark:text-[#94A3B8] hover:text-[#DC2626] dark:hover:text-[#FCA5A5] hover:bg-[#FEF2F2] dark:hover:bg-[#450A0A]/45 border border-neutral-200 dark:border-[#263042] hover:border-[#FECACA] dark:hover:border-[#991B1B] disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-[#6B7280] disabled:hover:border-neutral-200 dark:disabled:hover:border-[#263042] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
                             >
@@ -1640,11 +1713,11 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                         project.turns.length > 1 && (
                           <div
                             role="alertdialog"
-                            aria-label={`Confirm delete scene ${turn.turnNumber}`}
+                            aria-label={`Confirm delete turn ${turn.turnNumber}`}
                             className="mt-3 px-4 py-2.5 bg-[#FEF2F2] dark:bg-[#450A0A]/45 border border-[#FECACA] dark:border-[#7F1D1D]/70 rounded-lg flex flex-wrap items-center justify-between gap-3"
                           >
                             <p className="text-xs text-[#991B1B] dark:text-[#FCA5A5]">
-                              Delete <span className="font-semibold">Scene {String(turn.turnNumber).padStart(2, '0')}: {turn.sceneTitle}</span> permanently?
+                              Delete <span className="font-semibold">Turn {String(turn.turnNumber).padStart(2, '0')}: {turn.sceneTitle}</span> permanently?
                             </p>
                             <div className="flex flex-wrap items-center gap-2">
                               <button
@@ -1660,7 +1733,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                                   const num = String(turn.turnNumber).padStart(2, '0');
                                   setConfirmDeleteSceneId(null);
                                   onDeleteScene(turn.id);
-                                  setSaveToast(`Deleted Scene ${num}`);
+                                  setSaveToast(`Deleted Turn ${num}`);
                                   setTimeout(() => setSaveToast(null), 2600);
                                 }}
                                 className="px-2.5 py-1 text-xs font-medium text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
@@ -1673,12 +1746,12 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
 
                       <TtsPlayerBar
                         itemKey={ttsKey}
-                        downloadName={`scene-${String(turn.turnNumber).padStart(2, '0')}`}
+                        downloadName={`turn-${String(turn.turnNumber).padStart(2, '0')}`}
                         speech={speech}
                         onReplay={() => speech.togglePlay(ttsItem)}
                       />
 
-                      {/* User Action Leading Into Scene */}
+                      {/* User Action Leading Into Turn */}
                       {turn.userAction && (
                         <div className="mt-4 px-4 py-2.5 bg-neutral-50 dark:bg-[#161E2E] border border-neutral-200 dark:border-[#263042] rounded-lg text-sm text-[#374151] dark:text-[#CBD5E1] whitespace-pre-wrap">
                           <span className="font-semibold text-[#111827] dark:text-[#F1F5F9]">Action taken: </span>
@@ -1697,17 +1770,17 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                         </div>
                       )}
 
-                      {/* Scene Illustration */}
+                      {/* Turn Illustration */}
                       {turn.illustration && (
                         <div className="mt-5">
                           <IllustrationFigure
                             illustration={turn.illustration}
-                            fallbackAlt={`Scene ${String(turn.turnNumber).padStart(2, '0')} — ${turn.sceneTitle}`}
+                            fallbackAlt={`Turn ${String(turn.turnNumber).padStart(2, '0')} — ${turn.sceneTitle}`}
                             onEdit={() => setIllustrationTarget({ kind: 'scene', turn })}
                             onRemove={() => {
                               onUpdateTurnIllustration(turn.id, null);
                               setSaveToast(
-                                `Removed illustration from Scene ${String(turn.turnNumber).padStart(2, '0')}`,
+                                `Removed illustration from Turn ${String(turn.turnNumber).padStart(2, '0')}`,
                               );
                               setTimeout(() => setSaveToast(null), 2600);
                             }}
@@ -1799,7 +1872,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-neutral-100 dark:border-[#1E293B]">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
                     <span className="text-xs font-mono tabular-nums text-[#1D4ED8] dark:text-[#60A5FA] font-medium">
-                      Pending · Scene {String((latestTurn?.turnNumber ?? 0) + 1).padStart(2, '0')}
+                      Pending · Turn {String((latestTurn?.turnNumber ?? 0) + 1).padStart(2, '0')}
                     </span>
                     <span className="text-xs text-[#6B7280] dark:text-[#94A3B8]">
                       Checking Cross-Index lore and generating next branch...
@@ -1891,7 +1964,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
             >
               <div>
                 <h3 className="font-editorial text-xl font-semibold text-[#111827] dark:text-[#F1F5F9]">
-                  Steer the Next Scene
+                  Steer the Next Turn
                 </h3>
                 <p className="text-sm text-[#4B5563] dark:text-[#CBD5E1] mt-0.5">
                   Choose a narrative branch or write your own action, dialogue, or direction.
@@ -1907,7 +1980,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                     <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#DC2626] dark:text-[#F87171]" />
                     <div className="min-w-0 flex-1 space-y-1">
                       <p className="font-semibold text-[#991B1B] dark:text-[#FCA5A5]">
-                        Unable to generate next scene
+                        Unable to generate next turn
                       </p>
                       <p className="text-sm text-[#991B1B] dark:text-[#FCA5A5]">{advanceError}</p>
                     </div>
@@ -2096,7 +2169,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                         </span>
                         <span className="text-xs text-[#6B7280] dark:text-[#94A3B8] shrink-0">
                           {char.role}
-                          {isInScene ? ' · In scene' : ''}
+                          {isInScene ? ' · In turn' : ''}
                         </span>
                       </div>
                       <p className="text-xs text-[#4B5563] dark:text-[#CBD5E1] mt-0.5 truncate">{char.location}</p>
@@ -2177,7 +2250,10 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                         {sp.label}
                       </p>
                       <p className="text-[11px] font-mono tabular-nums text-[#6B7280] dark:text-[#94A3B8]">
-                        Scene {String(sp.turnNumber).padStart(2, '0')}
+                        Turn {String(sp.turnNumber).padStart(2, '0')}
+                        {sp.kind === 'turn_version' && sp.versionNumber
+                          ? ` · v${sp.versionNumber}`
+                          : ''}
                       </p>
                     </div>
                     <button
@@ -2226,7 +2302,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
         onCollaborateStory={onCollaborateStory}
         onOpenStoriesLibrary={onOpenStoriesLibrary}
         onCreateCheckpoint={() => {
-          const label = `Scene ${String(latestTurn?.turnNumber ?? 1).padStart(
+          const label = `Turn ${String(latestTurn?.turnNumber ?? 1).padStart(
             2,
             '0',
           )} — ${latestTurn?.sceneTitle ?? 'Checkpoint'}`;
@@ -2246,11 +2322,18 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
         turn={flaggingTurn}
         isRewriting={isRewritingScene}
         rewriteError={rewriteError}
-        onClose={() => setFlaggingTurn(null)}
+        onClearError={onDismissRewriteError}
+        onClose={() => {
+          onDismissRewriteError?.();
+          setFlaggingTurn(null);
+        }}
         onSaveCorrection={(updatedTurn, newLoreCorrection) => {
-          onCorrectTurn(updatedTurn, newLoreCorrection);
+          onCorrectTurn(updatedTurn, newLoreCorrection, {
+            source: 'correction',
+            summary: 'Manual correction',
+          });
           setSaveToast(
-            `Updated Scene ${String(updatedTurn.turnNumber).padStart(2, '0')}${
+            `Saved new version of Turn ${String(updatedTurn.turnNumber).padStart(2, '0')}${
               newLoreCorrection ? ' and pinned rule to Cross-Index' : ''
             }`,
           );
@@ -2260,7 +2343,7 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
           const ok = await onRewriteTurn(payload);
           if (ok && flaggingTurn) {
             setSaveToast(
-              `Retroactively rewrote Scene ${String(flaggingTurn.turnNumber).padStart(2, '0')}${
+              `Saved rewritten version of Turn ${String(flaggingTurn.turnNumber).padStart(2, '0')}${
                 payload.newLoreCorrection ? ' and updated Cross-Index' : ''
               }`,
             );
@@ -2288,12 +2371,50 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
             onUpdateTurnIllustration(targetTurn.id, illustration);
             setSaveToast(
               illustration
-                ? `Saved illustration for Scene ${String(targetTurn.turnNumber).padStart(2, '0')}`
-                : `Removed illustration from Scene ${String(targetTurn.turnNumber).padStart(2, '0')}`,
+                ? `Saved illustration for Turn ${String(targetTurn.turnNumber).padStart(2, '0')}`
+                : `Removed illustration from Turn ${String(targetTurn.turnNumber).padStart(2, '0')}`,
             );
             setTimeout(() => setSaveToast(null), 2600);
           }
         }}
+      />
+
+      <AiBranchSuggestionsModal
+        isOpen={showAiSuggestions}
+        onClose={() => setShowAiSuggestions(false)}
+        project={project}
+        activeTurn={project.turns[project.turns.length - 1] ?? null}
+        modelConfig={modelConfig}
+        onApplySuggestion={(prose, label) => {
+          const activeTurn = project.turns[project.turns.length - 1];
+          if (activeTurn) {
+            const updatedTurn: StoryTurn = {
+              ...activeTurn,
+              prose: [...activeTurn.prose, prose],
+              timestamp: Date.now(),
+            };
+            onCorrectTurn(updatedTurn, undefined, { source: 'correction', summary: `Adopted AI branch: ${label}` });
+            setSaveToast(`Adopted AI branch fork: ${label}`);
+            setTimeout(() => setSaveToast(null), 3000);
+          }
+        }}
+      />
+
+      <StoryPollsModal
+        isOpen={showPolls}
+        onClose={() => setShowPolls(false)}
+        project={project}
+        activeTurn={project.turns[project.turns.length - 1] ?? null}
+        onVoteChoice={(choiceId) => {
+          setSaveToast(`Vote recorded for choice ID: ${choiceId}`);
+          setTimeout(() => setSaveToast(null), 2500);
+        }}
+      />
+
+      <GitMergeModal
+        isOpen={showGitMerge}
+        onClose={() => setShowGitMerge(false)}
+        project={project}
       />
     </div>
   );

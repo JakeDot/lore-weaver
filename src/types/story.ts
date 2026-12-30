@@ -56,10 +56,39 @@ export interface StoryChoice {
 export interface StoryIllustration {
   id: string;
   dataUrl: string;
+  mediaId?: string;
+  storage?: 'gridfs' | 'inline';
+  sizeBytes?: number;
   caption: string;
   promptUsed?: string;
   artStyle?: string;
   source: 'uploaded' | 'generated';
+  createdAt: number;
+}
+
+export type TurnVersionSource =
+  | 'original'
+  | 'manual_edit'
+  | 'correction'
+  | 'ai_rewrite';
+
+export interface StoryTurnVersion {
+  id: string;
+  versionNumber: number;
+  source: TurnVersionSource;
+  summary?: string;
+  sceneTitle: string;
+  location: string;
+  inStoryTime: string;
+  userAction: string | null;
+  prose: string[];
+  choices: StoryChoice[];
+  activeCharacters: string[];
+  continuityNotes: string[];
+  continuityWarning: string | null;
+  prefixNote?: string;
+  suffixNote?: string;
+  savePointId?: string;
   createdAt: number;
 }
 
@@ -79,6 +108,8 @@ export interface StoryTurn {
   prefixNote?: string;
   suffixNote?: string;
   illustration?: StoryIllustration | null;
+  versions?: StoryTurnVersion[];
+  activeVersionId?: string;
   timestamp: number;
 }
 
@@ -109,6 +140,8 @@ export interface StorySnapshot {
   chapters?: StoryChapter[];
 }
 
+export type SavePointKind = 'manual' | 'branch_backup' | 'turn_version';
+
 export interface SavePoint {
   id: string;
   label: string;
@@ -116,6 +149,10 @@ export interface SavePoint {
   turnNumber: number;
   sceneTitle: string;
   snapshot: StorySnapshot;
+  kind?: SavePointKind;
+  turnId?: string;
+  versionId?: string;
+  versionNumber?: number;
 }
 
 export type Ao3Rating =
@@ -161,6 +198,18 @@ export type StoryDisplayMode = 'scene' | 'chapters' | 'story';
 
 export type CommentTargetType = 'story' | 'chapter' | 'scene';
 
+export type StoryRole = 'author' | 'moderator' | 'subscriber';
+
+export type CommentModerationStatus = 'approved' | 'pending' | 'rejected';
+
+export interface StoryMember {
+  uid: string;
+  displayName: string;
+  email?: string;
+  role: StoryRole;
+  addedAtMs: number;
+}
+
 export interface PublicStoryWork {
   id: string;
   ownerUid: string;
@@ -181,7 +230,11 @@ export interface PublicStoryWork {
   characters: CharacterProfile[];
   wordCount: number;
   kudosCount: number;
+  megaKudosCount?: number;
+  reactionCounts?: Record<string, number>;
   commentCount: number;
+  commentModerationEnabled?: boolean;
+  storyMembers?: StoryMember[];
   isLocalSeed?: boolean;
   createdAtMs: number;
   updatedAtMs: number;
@@ -192,12 +245,17 @@ export interface StoryComment {
   storyId: string;
   authorUid: string;
   authorName: string;
+  authorStoryRole?: StoryRole | 'admin';
   body: string;
   targetType?: CommentTargetType;
   targetId?: string;
   targetLabel?: string;
   chapterOrSceneLabel?: string;
   parentCommentId?: string;
+  moderationStatus?: CommentModerationStatus;
+  moderatedByUid?: string;
+  moderatedByName?: string;
+  moderatedAtMs?: number;
   storyIsPrivate: boolean;
   createdAtMs: number;
   updatedAtMs: number;
@@ -311,3 +369,30 @@ export interface CollabParticipant {
   displayName: string;
   joinedAt: number;
 }
+
+export type UserRole = 'user' | 'admin';
+
+export interface AdminUserSummary {
+  uid: string;
+  email: string;
+  displayName: string;
+  username?: string;
+  role: UserRole;
+  createdAtMs: number;
+  storyCount: number;
+}
+
+export interface AdminStorySummary {
+  ownerUid: string;
+  ownerEmail: string;
+  ownerDisplayName: string;
+  storyId: string;
+  publicStoryId?: string;
+  title: string;
+  universe: string;
+  isPrivate: boolean;
+  turnCount: number;
+  chapterCount: number;
+  updatedAt: number;
+}
+

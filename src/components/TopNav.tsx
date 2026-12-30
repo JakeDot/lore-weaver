@@ -1,5 +1,5 @@
 import React from 'react';
-import { LogIn, Monitor, Moon, Settings, Sun, User as UserIcon } from 'lucide-react';
+import { GitBranch, LogIn, Monitor, Moon, Settings, Sun, User as UserIcon } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import type { ResolvedTheme, ThemeMode } from '../hooks/useTheme';
 
@@ -17,6 +17,7 @@ interface TopNavProps {
   onOpenNewStory: () => void;
   onOpenStudioSettings: () => void;
   onOpenAccountSettings: () => void;
+  onOpenGitServer?: () => void;
   accountUsername?: string;
   themeMode?: ThemeMode;
   resolvedTheme?: ResolvedTheme;
@@ -38,6 +39,7 @@ export const TopNav: React.FC<TopNavProps> = ({
   onOpenNewStory,
   onOpenStudioSettings,
   onOpenAccountSettings,
+  onOpenGitServer,
   accountUsername,
   themeMode = 'system',
   resolvedTheme = 'light',
@@ -118,6 +120,19 @@ export const TopNav: React.FC<TopNavProps> = ({
               ) : (
                 <Sun className="w-4 h-4" />
               )}
+            </button>
+          )}
+          {onOpenGitServer && (
+            <button
+              type="button"
+              onClick={onOpenGitServer}
+              aria-label="Git server and content hashes"
+              title="Git server & /<git-hash> links"
+              data-testid="git-server-btn"
+              className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium text-[#4B5563] dark:text-[#CBD5E1] hover:text-[#111827] dark:hover:text-[#F1F5F9] bg-white dark:bg-[#161E2E] hover:bg-neutral-50 dark:hover:bg-[#1F2937] border border-neutral-300 dark:border-[#334155] rounded-lg transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] dark:focus-visible:ring-[#60A5FA] cursor-pointer"
+            >
+              <GitBranch className="w-3.5 h-3.5 text-[#1D4ED8] dark:text-[#60A5FA]" />
+              <span className="hidden sm:inline">Git</span>
             </button>
           )}
           <button

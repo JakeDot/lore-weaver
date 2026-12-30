@@ -181,12 +181,17 @@ describe('StoryWorkspace and NewStoryModal dual-link UI integration', () => {
     fireEvent.click(collabButtons[0]);
     expect(onCollaborateStory).toHaveBeenCalledTimes(1);
 
-    // Search bar filters down to Scene 02 ("astrolabe")
+    // Verify the Correct button visibly shows its label on Turn cards
+    const correctButtons = screen.getAllByRole('button', { name: /Correct turn/i });
+    expect(correctButtons.length).toBeGreaterThanOrEqual(1);
+    expect(correctButtons[0].textContent).toContain('Correct');
+
+    // Search bar filters down to Turn 02 ("astrolabe")
     const searchInput = screen.getByPlaceholderText(
-      /Search scenes by number \(#2\)/i,
+      /Search turns by number \(#2\)/i,
     );
     fireEvent.change(searchInput, { target: { value: 'astrolabe' } });
-    expect(screen.getByText(/1 of 2 scenes match/i)).toBeInTheDocument();
+    expect(screen.getByText(/1 of 2 turns match/i)).toBeInTheDocument();
   });
 
   it('exposes both Share Link and Collab Link for every story in NewStoryModal library', () => {
@@ -410,9 +415,9 @@ describe('StoryWorkspace and NewStoryModal dual-link UI integration', () => {
       suffixNote: 'Updated story ending.',
     });
 
-    // Edit Scene 1 prefix & suffix notes via SceneInlineEditor
+    // Edit Turn 1 prefix & suffix notes via SceneInlineEditor
     fireEvent.click(
-      screen.getByRole('button', { name: /Edit scene 1 prompt or output/i }),
+      screen.getByRole('button', { name: /Edit turn 1 prompt or output/i }),
     );
     fireEvent.change(
       screen.getByLabelText(/Beginning Author's Note \(Prefix, optional\)/i),
@@ -429,6 +434,8 @@ describe('StoryWorkspace and NewStoryModal dual-link UI integration', () => {
         prefixNote: 'Revised scene 1 prefix.',
         suffixNote: 'Revised scene 1 suffix.',
       }),
+      undefined,
+      expect.objectContaining({ source: 'manual_edit' }),
     );
 
     // Switch to Chapters mode and edit Chapter Author Notes

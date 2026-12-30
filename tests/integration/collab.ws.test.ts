@@ -15,6 +15,7 @@ function mintToken(uid: string, name: string): string {
     uid,
     email: `${uid}@example.com`,
     displayName: name,
+    role: 'user',
     emailVerified: true,
   };
   return token;

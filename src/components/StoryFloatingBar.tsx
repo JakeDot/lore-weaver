@@ -42,7 +42,7 @@ interface StoryFloatingBarProps {
 }
 
 const DISPLAY_OPTIONS: Array<{ id: StoryDisplayMode; label: string }> = [
-  { id: 'scene', label: 'Current Scene' },
+  { id: 'scene', label: 'Current Turn' },
   { id: 'chapters', label: 'Chapters' },
   { id: 'story', label: 'Full Story' },
 ];

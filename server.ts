@@ -4,16 +4,22 @@ import http from 'http';
 import path from 'path';
 import { createApiApp } from './server/apiApp.ts';
 import { attachCollabWebSocket } from './server/collabHub.ts';
-import { closeDefaultMongoStore } from './server/mongoStore.ts';
+import { setDefaultMongoStore } from './server/mongoStore.ts';
+import { initMongoRuntime, isProductionRuntime } from './server/testMongo.ts';
 
-const PORT = Number(process.env.PORT || 3000);
+const parsedPort = Number(process.env.PORT);
+const PORT = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 3000;
 
 async function startServer() {
-  const app = createApiApp();
+  const production = isProductionRuntime();
+  const mongoRuntime = await initMongoRuntime();
+  setDefaultMongoStore(mongoRuntime.store);
+
+  const app = createApiApp({ store: mongoRuntime.store });
   const httpServer = http.createServer(app);
   attachCollabWebSocket(httpServer);
 
-  if (process.env.NODE_ENV !== 'production') {
+  if (!production) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
@@ -44,17 +50,27 @@ async function startServer() {
     });
   }
 
+  let shuttingDown = false;
   const shutdown = () => {
-    void closeDefaultMongoStore().finally(() => {
-      process.exit(0);
+    if (shuttingDown) return;
+    shuttingDown = true;
+    httpServer.close(() => {
+      void mongoRuntime.close().finally(() => {
+        process.exit(0);
+      });
     });
   };
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`Server running on http://localhost:${PORT}`);
+    console.log(
+      `Server running on http://0.0.0.0:${PORT} (${production ? 'production' : 'development'})`,
+    );
   });
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error('[Server] Fatal startup error:', err);
+  process.exit(1);
+});

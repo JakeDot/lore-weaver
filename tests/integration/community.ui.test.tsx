@@ -173,9 +173,9 @@ describe('Landing Page Story Index, Collections, Subscriptions, Anonymous Kudos 
     fireEvent.click(screen.getByRole('button', { name: 'Shadows of the Salt Throne' }));
     expect(onOpenStory).toHaveBeenCalledWith(works[1].id);
 
-    // Switch to Subscriptions tab & verify new-scene indicator
+    // Switch to Subscriptions tab & verify new-turn indicator
     fireEvent.click(screen.getByRole('tab', { name: /Subscriptions \(1\)/i }));
-    expect(screen.getByText(/\+1 new scene/i)).toBeInTheDocument();
+    expect(screen.getByText(/\+1 new turn/i)).toBeInTheDocument();
 
     // Switch to Collections tab & create a collection
     fireEvent.click(screen.getByRole('tab', { name: /Collections \(1\)/i }));

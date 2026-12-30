@@ -37,7 +37,7 @@ export function resolveCommentTarget(
 
   const lbl = (comment.targetLabel || comment.chapterOrSceneLabel || '').trim();
   if (lbl) {
-    const sceneMatch = /^Scene\s+(\d+)/i.exec(lbl);
+    const sceneMatch = /^(?:Scene|Turn)\s+(\d+)/i.exec(lbl);
     if (sceneMatch) {
       const turnNum = Number(sceneMatch[1]);
       const matchedTurn = turns.find((t) => t.turnNumber === turnNum);
@@ -158,7 +158,7 @@ export function formatTargetBadgeLabel(
   if (resolved.targetLabel) return resolved.targetLabel;
   if (resolved.targetType === 'scene') {
     const t = turns.find((item) => item.id === resolved.targetId);
-    return t ? `Scene ${String(t.turnNumber).padStart(2, '0')} — ${t.sceneTitle}` : 'Scene';
+    return t ? `Turn ${String(t.turnNumber).padStart(2, '0')} — ${t.sceneTitle}` : 'Turn';
   }
   if (resolved.targetType === 'chapter') {
     const ch = chapters.find((item) => item.id === resolved.targetId);

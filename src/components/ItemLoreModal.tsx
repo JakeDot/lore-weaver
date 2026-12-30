@@ -123,11 +123,11 @@ export const ItemLoreModal: React.FC<ItemLoreModalProps> = ({
 
       if (turnNumbers.has(entry.introducedAtTurn)) {
         reasons.push(
-          `Introduced in Scene ${String(entry.introducedAtTurn).padStart(2, '0')}`,
+          `Introduced in Turn ${String(entry.introducedAtTurn).padStart(2, '0')}`,
         );
       } else if (turnNumbers.has(entry.lastVerifiedTurn)) {
         reasons.push(
-          `Verified in Scene ${String(entry.lastVerifiedTurn).padStart(2, '0')}`,
+          `Verified in Turn ${String(entry.lastVerifiedTurn).padStart(2, '0')}`,
         );
       }
 
@@ -230,14 +230,14 @@ export const ItemLoreModal: React.FC<ItemLoreModalProps> = ({
 
   const headingTitle =
     target.kind === 'scene'
-      ? `Scene ${String(target.turn.turnNumber).padStart(2, '0')} Lore — ${target.turn.sceneTitle}`
+      ? `Turn ${String(target.turn.turnNumber).padStart(2, '0')} Lore — ${target.turn.sceneTitle}`
       : `Chapter ${String(target.chapter.chapterNumber).padStart(2, '0')} Lore — ${target.chapter.title}`;
 
   const subMetadata =
     target.kind === 'scene'
       ? `${target.turn.location} · ${target.turn.inStoryTime}`
       : `${analysis.turns.length} ${
-          analysis.turns.length === 1 ? 'scene' : 'scenes'
+          analysis.turns.length === 1 ? 'turn' : 'turns'
         } · ${analysis.locations.join(' / ') || project.setting}`;
 
   return (
@@ -304,7 +304,7 @@ export const ItemLoreModal: React.FC<ItemLoreModalProps> = ({
             {analysis.matchedLore.length === 0 ? (
               <p className="text-sm text-[#6B7280] dark:text-[#94A3B8] py-2">
                 No Cross-Index entries directly reference the characters, locations, or turn numbers of this{' '}
-                {target.kind === 'scene' ? 'scene' : 'chapter'} yet.
+                {target.kind === 'scene' ? 'turn' : 'chapter'} yet.
               </p>
             ) : (
               <div className="divide-y divide-neutral-100 dark:divide-[#1E293B] border border-neutral-200 dark:border-[#263042] rounded-xl bg-white dark:bg-[#111827]">
@@ -329,7 +329,7 @@ export const ItemLoreModal: React.FC<ItemLoreModalProps> = ({
                         )}
                       </span>
                       <span>
-                        Introduced Sc. {String(entry.introducedAtTurn).padStart(2, '0')} · Verified Sc.{' '}
+                        Introduced Turn {String(entry.introducedAtTurn).padStart(2, '0')} · Verified Turn{' '}
                         {String(entry.lastVerifiedTurn).padStart(2, '0')}
                       </span>
                     </div>
@@ -354,7 +354,7 @@ export const ItemLoreModal: React.FC<ItemLoreModalProps> = ({
           <section className="space-y-3">
             <div className="flex items-baseline justify-between gap-4 border-b border-neutral-100 dark:border-[#1E293B] pb-2">
               <h3 className="text-base font-semibold text-[#111827] dark:text-[#F1F5F9]">
-                Cast Lore in This {target.kind === 'scene' ? 'Scene' : 'Chapter'}
+                Cast Lore in This {target.kind === 'scene' ? 'Turn' : 'Chapter'}
               </h3>
               <span className="text-xs font-mono tabular-nums text-[#6B7280] dark:text-[#94A3B8]">
                 {analysis.matchedCharacters.length}{' '}

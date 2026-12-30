@@ -1,4 +1,4 @@
-import { StoryProject } from '../types/story';
+import type { StoryProject } from '../types/story.ts';
 
 export interface UniverseTemplate {
   id: string;
@@ -705,4 +705,446 @@ export const UNIVERSE_TEMPLATES: UniverseTemplate[] = [
       savePoints: [],
     },
   },
+  {
+    id: 'hogwarts-container-of-secrets',
+    title: 'The Container of Secrets (Port 3000)',
+    universe: 'Harry Potter (Wizarding World)',
+    setting: 'Gryffindor Common Room & Cloud Run Astral Plane · Late Term',
+    tone: 'Wizarding Comedy & Infrastructure Misadventure',
+    premise:
+      'When a smoking parchment on the Gryffindor noticeboard declares HEALTH_CHECK_CONTAINER_ERROR on Port 3000, Harry, Hermione, Ron, Arthur Weasley, and a deeply exasperated Severus Snape must rescue revision lore-weaver-00006-fpk from an uncached MongoDB cauldron blocking startup.',
+    coverImage: '/src/assets/images/cover_wizarding_academy_1794799109983.jpg',
+    summary:
+      'A Wizarding World oneshot blending Hogwarts canon voices with flaky cloud environments, cold-boot container timeouts, and startup orchestration.',
+    starterProject: {
+      id: 'proj-container-of-secrets',
+      title: 'The Container of Secrets (Port 3000)',
+      universe: 'Harry Potter (Wizarding World)',
+      setting: 'Gryffindor Common Room & Cloud Run Astral Plane · Late Term',
+      tone: 'Wizarding Comedy & Infrastructure Misadventure',
+      premise:
+        'When a smoking parchment on the Gryffindor noticeboard declares HEALTH_CHECK_CONTAINER_ERROR on Port 3000, Harry, Hermione, Ron, Arthur Weasley, and a deeply exasperated Severus Snape must rescue revision lore-weaver-00006-fpk from an uncached MongoDB cauldron blocking startup.',
+      coverImage: '/src/assets/images/cover_wizarding_academy_1794799109983.jpg',
+      protagonistId: 'char-cos-harry',
+      isPrivate: false,
+      tags: {
+        rating: 'General Audiences',
+        warnings: ['No Archive Warnings Apply'],
+        categories: ['Gen'],
+        fandoms: ['Harry Potter (Wizarding World)'],
+        relationships: [
+          'Harry Potter & Hermione Granger & Ron Weasley',
+          'Severus Snape & Hermione Granger',
+        ],
+        characters: [
+          'Harry Potter',
+          'Hermione Granger',
+          'Ron Weasley',
+          'Arthur Weasley',
+          'Severus Snape',
+        ],
+        freeforms: [
+          'Oneshot',
+          'Crack Treated Seriously',
+          'Flaky Cloud Environments',
+          'Wizarding Tech Misadventure',
+          'Port 3000',
+          'Humor',
+        ],
+      },
+      updatedAt: Date.now(),
+      characters: [
+        {
+          id: 'char-cos-harry',
+          name: 'Harry Potter',
+          role: 'Protagonist',
+          origin: 'canon',
+          summary:
+            'Gryffindor Seeker who would frankly rather face a Hungarian Horntail than another cold-start readiness probe failure.',
+          pros: [
+            'Keeps a cool head when production revisions vaporize',
+            'Quick reflexes—especially at intercepting Arthur Weasley before package.json is edited',
+          ],
+          flaws: [
+            'Prone to wondering why his scar never warns him about unset NODE_ENV variables',
+            'Occasional temptation to restart the container and hope for the best',
+          ],
+          motivation:
+            'Get Port 3000 listening before the Ministry health-check owl loses patience.',
+          voiceAndMannerisms:
+            'Dry, weary, rolls up his sleeves and gets straight to fixing the breach.',
+          status: 'Active · Reviewing Cloud Console Pensieve',
+          location: 'Gryffindor Common Room',
+          inventory: [
+            'Holly and phoenix-feather wand (11 inches)',
+            'Cloud Console Pensieve',
+            'Parchment copy of package.json',
+          ],
+          relationships: [
+            { targetName: 'Hermione Granger', relation: 'Chief architect and deployment lifeline' },
+            { targetName: 'Ron Weasley', relation: 'Loyal defender of “it worked locally”' },
+            { targetName: 'Severus Snape', relation: 'Reluctant recipient of late-night ops critique' },
+          ],
+          deducedFromContext: false,
+        },
+        {
+          id: 'char-cos-hermione',
+          name: 'Hermione Granger',
+          role: 'Companion',
+          origin: 'canon',
+          summary:
+            'Gryffindor Prefect and avid reader of Hogwarts: A History of Distributed Systems.',
+          pros: [
+            'Diagnoses blocking startup awaits within seconds of reading the logs',
+            'Insists on clean production detection and non-blocking database initialization',
+          ],
+          flaws: [
+            'Sharp impatience when anyone blames the Ministry’s health-check owl instead of startup code',
+            'Refuses to leave a single race condition undocumented',
+          ],
+          motivation:
+            'Bind Port 3000 in fifty milliseconds flat and banish Vite dev middleware from production forever.',
+          voiceAndMannerisms:
+            'Crisp, authoritative, points furiously at glowing log runes.',
+          status: 'Focused · Refactoring startup orchestration',
+          location: 'Gryffindor Common Room',
+          inventory: [
+            'Vine wood wand',
+            'Hogwarts: A History of Distributed Systems',
+            'Annotated deployment traceback',
+          ],
+          relationships: [
+            { targetName: 'Harry Potter', relation: 'Co-maintainer of the Gryffindor deployment' },
+            { targetName: 'Ron Weasley', relation: 'Constantly explaining the difference between dev and prod' },
+          ],
+          deducedFromContext: false,
+        },
+        {
+          id: 'char-cos-ron',
+          name: 'Ron Weasley',
+          role: 'Companion',
+          origin: 'canon',
+          summary:
+            'Firm believer that if the cauldron hummed in the common room five minutes ago, the cloud ought to show a bit more patience.',
+          pros: [
+            'Unshakeable morale booster during failed rollouts',
+            'Puts outrageous Ministry timeouts in relatable wizarding terms',
+          ],
+          flaws: [
+            'Assumes local Room of Requirement behavior automatically carries over to Cloud Run',
+            'Pokes smoking error parchments with his wand',
+          ],
+          motivation:
+            'Get the site deployed cleanly before dinner without losing more House points to Snape.',
+          voiceAndMannerisms:
+            'Expressive, skeptical of cloud sorcery, compares timeouts to Neville’s Shrinking Solution.',
+          status: 'Indignant · Standing by the noticeboard',
+          location: 'Gryffindor Common Room',
+          inventory: ['Willow wand', 'Slightly singed error parchment'],
+          relationships: [
+            { targetName: 'Harry Potter', relation: 'Best mate through dragons and failed deploys' },
+            { targetName: 'Arthur Weasley', relation: 'Father with dangerous enthusiasm for Muggle cables' },
+          ],
+          deducedFromContext: false,
+        },
+        {
+          id: 'char-cos-arthur',
+          name: 'Arthur Weasley',
+          role: 'NPC',
+          origin: 'canon',
+          summary:
+            'Head of the Misuse of Muggle Artifacts Office, utterly enchanted by Docker containers and Ethernet cabling.',
+          pros: [
+            'Boundless curiosity about how castles fit inside tiny magical boxes in the sky',
+            'Intuitive grasp of flaky runtime behavior thanks to the flying Ford Anglia',
+          ],
+          flaws: [
+            'Cannot resist poking live configuration scripts without a backup',
+            'Treats glowing Ethernet cables like decorative bouquets',
+          ],
+          motivation:
+            'Discover the exact function of a reverse proxy and why containers sulk in cold weather.',
+          voiceAndMannerisms:
+            'Warm, breathless enthusiasm, eyes sparkling whenever Muggle cloud infrastructure is mentioned.',
+          status: 'Delighted · Holding a tangle of glowing Ethernet cables',
+          location: 'Gryffindor Common Room',
+          inventory: ['Bouquet of glowing Ethernet cables', 'Pocket screwdriver'],
+          relationships: [
+            { targetName: 'Harry Potter', relation: 'Fond mentor whose hands must be kept off package.json' },
+          ],
+          deducedFromContext: false,
+        },
+        {
+          id: 'char-cos-snape',
+          name: 'Severus Snape',
+          role: 'NPC',
+          origin: 'canon',
+          summary:
+            'Potions Master and battle-scarred veteran of three-in-the-morning on-call pages.',
+          pros: [
+            'Pinpoints blocking I/O and leaked dev middleware with surgical malice',
+            'Enforces production rigor through devastatingly calm House-point deductions',
+          ],
+          flaws: [
+            'Deducts ten points from Gryffindor even when the patch is already underway',
+            'Dramatically billows robes out of rooms before approving pull requests',
+          ],
+          motivation:
+            'Ensure the next revision starts instantaneously without importing Vite dev middleware in production.',
+          voiceAndMannerisms:
+            'Silk-smooth, razor-dry drawl; faintest twitch of acknowledgment when an architecture fix is sound.',
+          status: 'Exasperated · Inspecting Pensieve stack traces',
+          location: 'Gryffindor Common Room (departing toward the dungeons)',
+          inventory: ['Ebony wand', 'Silent on-call pager charm'],
+          relationships: [
+            { targetName: 'Hermione Granger', relation: 'Grudging respect for non-blocking startup orchestration' },
+            { targetName: 'Harry Potter', relation: 'Perpetual target of House-point penalties' },
+          ],
+          deducedFromContext: false,
+        },
+      ],
+      crossIndex: [
+        {
+          id: 'ci-cos-1',
+          category: 'world_rule',
+          title: 'Ministry Health-Check Owl (Port 3000)',
+          detail:
+            'Every container launched on the Cloud Run Astral Plane must open Port 3000 and answer the Ministry’s readiness owl before the startup timeout expires, or the revision is vaporized with HEALTH_CHECK_CONTAINER_ERROR.',
+          tags: ['cloud-run', 'port-3000', 'health-check'],
+          status: 'active',
+          introducedAtTurn: 1,
+          lastVerifiedTurn: 1,
+          pinned: true,
+        },
+        {
+          id: 'ci-cos-2',
+          category: 'world_rule',
+          title: 'The Uncached Goblet of Mongod',
+          detail:
+            'Awaiting an 80MB in-memory MongoDB download or slow external database seed before calling httpServer.listen() stalls startup past the readiness deadline. Binding Port 3000 first and initializing MongoDB asynchronously resolves the bottleneck.',
+          tags: ['mongodb', 'startup', 'async'],
+          status: 'active',
+          introducedAtTurn: 1,
+          lastVerifiedTurn: 1,
+          pinned: true,
+        },
+        {
+          id: 'ci-cos-3',
+          category: 'location',
+          title: 'Gryffindor Common Room & Cloud Console Pensieve',
+          detail:
+            'Local development runs warmly under NODE_ENV=development in the Room of Requirement, whereas Cloud Run cold-boots from a compiled dist bundle where Vite dev middleware must never be imported.',
+          tags: ['hogwarts', 'production', 'pensieve'],
+          status: 'active',
+          introducedAtTurn: 1,
+          lastVerifiedTurn: 1,
+          pinned: true,
+        },
+        {
+          id: 'ci-cos-4',
+          category: 'plot_thread',
+          title: 'Revision lore-weaver-00006-fpk Rollout Rescue',
+          detail:
+            'Revision lore-weaver-00006-fpk failed health checks while awaiting database boot. The Gryffindor team is deploying a non-blocking startup patch while keeping Arthur Weasley away from package.json.',
+          tags: ['deployment', 'revision', 'lore-weaver'],
+          status: 'active',
+          introducedAtTurn: 1,
+          lastVerifiedTurn: 1,
+          pinned: true,
+        },
+      ],
+      turns: [
+        {
+          id: 'turn-cos-1',
+          turnNumber: 1,
+          sceneTitle: 'The Container of Secrets (Port 3000)',
+          location: 'Gryffindor Common Room, Hogwarts',
+          inStoryTime: 'Late Evening · Ten Minutes After Rollout Failure',
+          userAction: null,
+          prose: [
+            'The parchment pinned to the Gryffindor noticeboard was smoking slightly at the edges.',
+            '“HEALTH_CHECK_CONTAINER_ERROR,” Hermione read aloud, her brow furrowed so deeply it looked as though she were trying to translate Ancient Runes by force of will. “The user-provided cauldron failed to start and listen on Port 3000 within the allocated timeout.”',
+            '“That’s rubbish,” Ron said, poking the parchment with his wand. “It listened just fine in the common room five minutes ago! I heard it humming!”',
+            '“That was the local test environment, Ronald,” Hermione snapped, flipping open Hogwarts: A History of Distributed Systems. “In the common room, the Room of Requirement conjures an in-memory MongoDB cauldron for you automatically because NODE_ENV is set to development. Out on the Cloud Run Astral Plane, the container is cold-booting from nothing, trying to summon an entire eighty-megabyte Goblet of Mongod out of thin air before it even opens Port 3000 to answer the Ministry’s health-check owl!”',
+            'Harry rubbed his forehead. His scar wasn’t hurting, which somehow felt worse—this was purely mundane, infrastructural agony. “So the owl knocks on Port 3000, nobody answers because the server is still waiting for the database to brew, and the Ministry assumes the whole tower has collapsed and vaporizes the revision?”',
+            '“Precisely,” Hermione said, pointing furiously at a glowing line of runes in the Cloud Console Pensieve. “Revision lore-weaver-00006-fpk didn’t even crash from a curse. It just stood there politely waiting for an await spell while the readiness probe ran out of patience.”',
+            '“Blimey,” Ron muttered. “You’d think the Ministry could wait ten seconds. Even Neville’s Shrinking Solution gets a grace period.”',
+            'The portrait hole swung open, and Arthur Weasley poked his head in, grinning wildly and holding a tangle of glowing Ethernet cables like a bouquet of Devil’s Snare. “Oh, brilliant! Are you working on Muggle cloud containers? Fascinating things, really—they put an entire castle inside a tiny magical box, ship it up into the sky, and then nobody knows why the front door won’t open when it’s cold outside!”',
+            '“Mr. Weasley, please don’t touch the package.json,” Harry said quickly, intercepting Arthur’s hand just before it reached a parchment labeled start: node server.ts.',
+            '“Honestly, it’s just like the Ford Anglia,” Arthur said wistfully. “Worked wonderfully in the garage, then the moment you take it into the clouds—poof, straight into the Whomping Willow of a failed rollout.”',
+            'From the shadows near the staircase, a silk-smooth, deeply exasperated voice cut through the chatter.',
+            '“How touching,” Professor Snape drawled, gliding over to peer down his nose at the Pensieve logs. “Mr. Potter believes that merely blocking the HTTP listener on an uncached database download will somehow pass inspection in production. Ten points from Gryffindor—for gross negligence in startup orchestration.”',
+            '“We’re fixing it right now, sir!” Hermione protested. “If we bind Port 3000 first and let the database initialize asynchronously in the background—and stop booting an in-memory database when the compiled dist bundle is already present—the health-check owl gets a 200 OK in fifty milliseconds!”',
+            'Snape’s dark eyes flicked over the runes. For half a second, the corner of his mouth twitched—not quite a smile, merely the grim acknowledgment of a senior engineer who had been paged at three in the morning far too many times.',
+            '“See that you do, Miss Granger,” Snape murmured, turning on his heel with a dramatic billow of robes. “And pray the next revision doesn’t spend forty seconds importing Vite dev middleware in production... again.”',
+            'The portrait swung shut behind him.',
+            'Harry sighed, rolled up his sleeves, and pulled the Pensieve closer. “Right,” he said. “Let’s open Port 3000 before the Ministry owl comes back.”',
+          ],
+          choices: [
+            {
+              id: 'c-cos-1',
+              label: 'Deploy revision lore-weaver-00007 and watch the Ministry health-check owl arrive',
+              intent: 'Verify the non-blocking Port 3000 startup under live Cloud Run traffic',
+              consequenceHint: 'Tests whether production mode detection holds even with NODE_ENV unset.',
+            },
+            {
+              id: 'c-cos-2',
+              label: 'Follow Arthur Weasley as he wires his glowing Ethernet bouquet into the Floo Network',
+              intent: 'Investigate what happens when Muggle networking meets Wizarding infrastructure',
+              consequenceHint: 'High comedic chaos; may accidentally invent a multi-region Floo load balancer.',
+            },
+            {
+              id: 'c-cos-3',
+              label: 'Ask Snape to review the pull request in the dungeons before traffic shifts',
+              intent: 'Earn back the ten lost Gryffindor points through impeccable engineering',
+              consequenceHint: 'Snape will scrutinize every timeout, shutdown handler, and error log.',
+            },
+          ],
+          selectedChoiceId: null,
+          activeCharacters: [
+            'Harry Potter',
+            'Hermione Granger',
+            'Ron Weasley',
+            'Arthur Weasley',
+            'Severus Snape',
+          ],
+          continuityNotes: [
+            'Verified: Revision lore-weaver-00006-fpk timed out on Port 3000 due to blocking startup.',
+            'Verified: Arthur Weasley was successfully intercepted before modifying package.json.',
+            'Verified: Ten points deducted from Gryffindor for blocking HTTP listen on database init.',
+          ],
+          continuityWarning: null,
+          timestamp: Date.now(),
+        },
+      ],
+      savePoints: [],
+    },
+  },
+  {
+    id: 'cyberpunk-obsidian-circuit',
+    title: 'The Obsidian Circuit',
+    universe: 'Neon Sprawl Chronicles',
+    setting: 'Sector 7 Under-City · Neo-Seattle 2144',
+    tone: 'Gritty Cyberpunk & Corporate Espionage',
+    premise:
+      'When a rogue neural-net courier delivers an encrypted quantum memory stick containing the source code of the city’s automated climate regulators, bounty hunters and megacorporation enforcers converge on a rain-slicked noodle bar in the lower docks.',
+    coverImage: '/src/assets/images/cover_wizarding_academy_1794799109983.jpg',
+    summary:
+      'High-tech low-life cyberpunk thriller featuring corporate espionage, neural implants, and underground resistance networks.',
+    starterProject: {
+      id: 'proj-cyberpunk-2144',
+      title: 'The Obsidian Circuit',
+      universe: 'Neon Sprawl Chronicles',
+      setting: 'Sector 7 Under-City · Neo-Seattle 2144',
+      tone: 'Gritty Cyberpunk & Corporate Espionage',
+      premise:
+        'When a rogue neural-net courier delivers an encrypted quantum memory stick containing the source code of the city’s automated climate regulators, bounty hunters and megacorporation enforcers converge on a rain-slicked noodle bar in the lower docks.',
+      coverImage: '/src/assets/images/cover_wizarding_academy_1794799109983.jpg',
+      protagonistId: 'char-vesper',
+      isPrivate: false,
+      tags: {
+        rating: 'Teen And Up Audiences',
+        warnings: ['No Archive Warnings Apply'],
+        categories: ['Gen'],
+        fandoms: ['Neon Sprawl Chronicles (Original)'],
+        relationships: ['Vesper Vance & Jax Thorne'],
+        characters: ['Vesper Vance', 'Jax Thorne'],
+        freeforms: [
+          'Cyberpunk',
+          'Corporate Espionage',
+          'Hacking & Netrunning',
+          'Rain-Slicked Streets',
+          'High Stakes',
+        ],
+      },
+      updatedAt: Date.now(),
+      characters: [
+        {
+          id: 'char-vesper',
+          name: 'Vesper Vance',
+          role: 'Protagonist',
+          origin: 'original',
+          summary: 'High-speed data courier with illegal optic implants and a bounty on her neural port.',
+          pros: ['Reflexive reflexes under fire', 'Advanced deck-building and intrusion routines', 'Street-smart survival instincts'],
+          flaws: ['Paranoia from past corporate betrayal', 'Chronic neural jitter from overclocking'],
+          motivation: 'Deliver the Obsidian Circuit data before the orbital security grid locks the sector.',
+          voiceAndMannerisms: 'Calculated, terse, constantly checking corner angles and signal leaks.',
+          status: 'Active · Adrenaline surge',
+          location: 'Sector 7 Lower Docks · Neon Noodle Bar',
+          inventory: ['Cyberdeck MK-IV', 'Monofilament wire spool', 'Encrypted quantum stick'],
+          relationships: [{ targetName: 'Jax Thorne', relation: 'Trusted underground handler' }],
+          deducedFromContext: true,
+        },
+        {
+          id: 'char-jax',
+          name: 'Jax Thorne',
+          role: 'Companion',
+          origin: 'original',
+          summary: 'Veteran fixer running an underground node from an abandoned subway station.',
+          pros: ['Extensive black-market contacts', 'Master tactician in urban skirmishes'],
+          flaws: ['Old cybernetic leg actuator clicks in damp weather'],
+          motivation: 'Keep the courier alive long enough to broadcast the corporate truth.',
+          voiceAndMannerisms: 'Gruff exterior masking fierce loyalty.',
+          status: 'Monitoring feeds',
+          location: 'Subway Node 49',
+          inventory: ['Heavy plasma pistol', 'Encrypted repeater rig'],
+          relationships: [{ targetName: 'Vesper Vance', relation: 'Valued operative' }],
+          deducedFromContext: true,
+        },
+      ],
+      crossIndex: [
+        {
+          id: 'ci-cyber-1',
+          category: 'world_rule',
+          title: 'Sector 7 Grid Lockdown',
+          detail: 'Corporate enforcers can freeze biometric transit links across Sector 7 within three minutes of a breach alarm.',
+          tags: ['grid', 'lockdown', 'corp'],
+          status: 'active',
+          introducedAtTurn: 1,
+          lastVerifiedTurn: 1,
+          pinned: true,
+        },
+      ],
+      turns: [
+        {
+          id: 'turn-cyber-1',
+          turnNumber: 1,
+          sceneTitle: 'The Rain at Pier 12',
+          location: 'Sector 7 Lower Docks',
+          inStoryTime: '02:14 AM · Neon-Lit Rain',
+          userAction: null,
+          prose: [
+            'The acid rain hissed against Vesper’s cybernetic optic lens, turning the neon advertisements of the upper spires into smeared ribbons of crimson and cyan.',
+            'Inside the steaming noodle stall, the hum of the synthetic broth vat drowned out the distant whine of a corporate drone patrol overhead.',
+            '“You’re late,” Jax murmured from the corner booth, tapping a silver cigarette against his titanium thumb. “And you’ve got half of Hexacorp’s black-ops division pinging your subnet from here to the orbital docks.”',
+            'Vesper dropped onto the metal stool, sliding the encrypted quantum stick across the sticky laminate table. “They wanted the climate control source code back. I decided the citizens of the under-city deserved a breath of unmonitored air instead.”',
+            'Jax picked up the drive, his eyes reflecting the flashing data-stream scrolling across his wrist display. “This piece of glass is worth a war, Vesper. Once we plug this into the sub-grid transmitter...”',
+            'A sharp, high-pitched alarm shrieked through the alleyway outside. Red security beacons sliced through the steam, painting the noodle bar in blood-red light.',
+            '“They found us,” Vesper whispered, resting her hand on the grip of her deck.',
+          ],
+          choices: [
+            {
+              id: 'c-cyber-1',
+              label: 'Slice into the alley security router and redirect the drone patrol away from the docks',
+              intent: 'Use netrunning skills to buy escape time',
+              consequenceHint: 'Triggers ICE counter-intrusion; high risk of trace.',
+            },
+            {
+              id: 'c-cyber-2',
+              label: 'Draw your heavy plasma pistol and prepare for an ambush at the doorway',
+              intent: 'Direct firefight with corporate enforcers',
+              consequenceHint: 'Draws immediate reinforcements from Sector 7 upper checkpoint.',
+            },
+          ],
+          selectedChoiceId: null,
+          activeCharacters: ['Vesper Vance', 'Jax Thorne'],
+          continuityNotes: ['Quantum memory stick secured in noodle bar.', 'Corporate drones detected outside.'],
+          continuityWarning: null,
+          timestamp: Date.now(),
+        },
+      ],
+      savePoints: [],
+    },
+  },
 ];
+

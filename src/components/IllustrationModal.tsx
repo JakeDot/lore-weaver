@@ -2,12 +2,17 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
+  Database,
   ImagePlus,
   Loader2,
+  RefreshCw,
   Sparkles,
   Trash2,
   Upload,
+  Wand2,
   X,
 } from 'lucide-react';
 import { useModalScrollLock } from '../hooks/useModalScrollLock';
@@ -20,7 +25,10 @@ import {
   StoryTurn,
 } from '../types/story';
 import { postJson } from '../utils/api';
-import { processUploadedIllustration } from '../utils/imageUpload';
+import {
+  processUploadedIllustration,
+  uploadIllustrationToGridFs,
+} from '../utils/imageUpload';
 import { IllustrationFigure } from './IllustrationFigure';
 
 export type IllustrationTarget =
@@ -33,6 +41,23 @@ export interface IllustrationPromptResponse {
   artStyle: string;
   continuityChecklist: string[];
 }
+
+export interface IllustrationGenerateResponse {
+  url: string;
+  mediaId?: string;
+  storage: 'gridfs' | 'inline';
+  mimeType: string;
+  sizeBytes: number;
+  prompt: string;
+  caption: string;
+  artStyle: string;
+  continuityChecklist: string[];
+  aspectRatio: AspectRatioOption;
+  modelUsed: string;
+}
+
+type AspectRatioOption = '16:9' | '4:3' | '3:2' | '1:1';
+type StudioTab = 'generate' | 'upload';
 
 interface IllustrationModalProps {
   project: StoryProject;
@@ -49,6 +74,13 @@ const STYLE_PRESETS = [
   'Atmospheric cinema still',
 ];
 
+const ASPECT_RATIO_OPTIONS: Array<{ value: AspectRatioOption; label: string }> = [
+  { value: '16:9', label: '16:9 Wide' },
+  { value: '3:2', label: '3:2 Editorial' },
+  { value: '4:3', label: '4:3 Bookplate' },
+  { value: '1:1', label: '1:1 Square' },
+];
+
 function buildSnapshot(project: StoryProject): StorySnapshot {
   return {
     title: project.title,
@@ -62,6 +94,14 @@ function buildSnapshot(project: StoryProject): StorySnapshot {
     crossIndex: project.crossIndex,
     chapters: project.chapters ?? [],
   };
+}
+
+function formatByteSize(bytes?: number): string {
+  if (!bytes || !Number.isFinite(bytes)) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = Math.max(1, Math.round(bytes / 1024));
+  if (kb < 1024) return `${kb} KB`;
+  return `${(kb / 1024).toFixed(1)} MB`;
 }
 
 export const IllustrationModal: React.FC<IllustrationModalProps> = ({
@@ -80,12 +120,17 @@ export const IllustrationModal: React.FC<IllustrationModalProps> = ({
 
   const defaultCaption =
     target?.kind === 'scene'
-      ? `Scene ${String(target.turn.turnNumber).padStart(2, '0')} — ${target.turn.sceneTitle}`
+      ? `Turn ${String(target.turn.turnNumber).padStart(2, '0')} — ${target.turn.sceneTitle}`
       : target?.kind === 'chapter'
         ? `Chapter ${String(target.chapter.chapterNumber).padStart(2, '0')} — ${target.chapter.title}`
         : '';
 
+  const [activeTab, setActiveTab] = useState<StudioTab>('generate');
   const [dataUrl, setDataUrl] = useState<string>('');
+  const [mediaId, setMediaId] = useState<string | undefined>(undefined);
+  const [storageMode, setStorageMode] = useState<'gridfs' | 'inline' | undefined>(undefined);
+  const [sizeBytes, setSizeBytes] = useState<number | undefined>(undefined);
+  const [source, setSource] = useState<'uploaded' | 'generated'>('generated');
   const [caption, setCaption] = useState<string>('');
   const [artStyle, setArtStyle] = useState<string>('');
   const [promptUsed, setPromptUsed] = useState<string>('');
@@ -95,17 +140,27 @@ export const IllustrationModal: React.FC<IllustrationModalProps> = ({
   const [isDragging, setIsDragging] = useState(false);
 
   const [stylePreference, setStylePreference] = useState<string>(STYLE_PRESETS[0]);
+  const [aspectRatio, setAspectRatio] = useState<AspectRatioOption>('16:9');
+  const [isGeneratingImage, setIsGeneratingImage] = useState(false);
   const [isGeneratingPrompt, setIsGeneratingPrompt] = useState(false);
-  const [promptError, setPromptError] = useState<string | null>(null);
-  const [generatedBrief, setGeneratedBrief] =
-    useState<IllustrationPromptResponse | null>(null);
+  const [generationError, setGenerationError] = useState<string | null>(null);
+  const [continuityChecklist, setContinuityChecklist] = useState<string[]>([]);
+  const [showPromptDetails, setShowPromptDetails] = useState(false);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!target) return;
+    setActiveTab('generate');
     setDataUrl(existingIllustration?.dataUrl ?? '');
+    setMediaId(existingIllustration?.mediaId);
+    setStorageMode(
+      existingIllustration?.storage ??
+        (existingIllustration?.dataUrl?.startsWith('/api/media/') ? 'gridfs' : undefined),
+    );
+    setSizeBytes(existingIllustration?.sizeBytes);
+    setSource(existingIllustration?.source ?? 'generated');
     setCaption(existingIllustration?.caption ?? defaultCaption);
     setArtStyle(existingIllustration?.artStyle ?? '');
     setPromptUsed(existingIllustration?.promptUsed ?? '');
@@ -113,8 +168,11 @@ export const IllustrationModal: React.FC<IllustrationModalProps> = ({
     setUploadError(null);
     setIsProcessingUpload(false);
     setIsDragging(false);
-    setPromptError(null);
-    setGeneratedBrief(null);
+    setIsGeneratingImage(false);
+    setIsGeneratingPrompt(false);
+    setGenerationError(null);
+    setContinuityChecklist([]);
+    setShowPromptDetails(false);
     setCopiedPrompt(false);
 
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -132,25 +190,139 @@ export const IllustrationModal: React.FC<IllustrationModalProps> = ({
 
   const headingTitle =
     target.kind === 'scene'
-      ? `Scene ${String(target.turn.turnNumber).padStart(2, '0')} Illustration`
+      ? `Turn ${String(target.turn.turnNumber).padStart(2, '0')} Illustration`
       : `Chapter ${String(target.chapter.chapterNumber).padStart(2, '0')} Illustration`;
 
   const subTitle =
     target.kind === 'scene'
       ? `${target.turn.sceneTitle} · ${target.turn.location}`
       : `${target.chapter.title} · ${target.turns.length} ${
-          target.turns.length === 1 ? 'scene' : 'scenes'
+          target.turns.length === 1 ? 'turn' : 'turns'
         }`;
+
+  const buildTargetPayload = () =>
+    target.kind === 'scene'
+      ? {
+          snapshot: buildSnapshot(project),
+          targetKind: 'scene' as const,
+          turnId: target.turn.id,
+          storyId: project.id,
+          stylePreference,
+          modelConfig,
+        }
+      : {
+          snapshot: buildSnapshot(project),
+          targetKind: 'chapter' as const,
+          chapterId: target.chapter.id,
+          storyId: project.id,
+          stylePreference,
+          modelConfig,
+        };
+
+  const handleGenerateIllustration = async (useEditedPrompt = false) => {
+    setGenerationError(null);
+    setUploadError(null);
+    setIsGeneratingImage(true);
+    try {
+      const payload = {
+        ...buildTargetPayload(),
+        aspectRatio,
+        ...(useEditedPrompt && promptUsed.trim()
+          ? {
+              customPrompt: promptUsed.trim(),
+              caption: caption.trim() || undefined,
+              artStyle: artStyle.trim() || undefined,
+            }
+          : {}),
+      };
+
+      const data = await postJson<{ result: IllustrationGenerateResponse }>(
+        '/api/story/illustration-generate',
+        payload,
+      );
+      const result = data.result;
+      setDataUrl(result.url);
+      setMediaId(result.mediaId);
+      setStorageMode(result.storage);
+      setSizeBytes(result.sizeBytes);
+      setSource('generated');
+      setCaption(result.caption || defaultCaption);
+      setArtStyle(result.artStyle || stylePreference);
+      setPromptUsed(result.prompt || '');
+      if (result.continuityChecklist?.length > 0) {
+        setContinuityChecklist(result.continuityChecklist);
+      }
+      setUploadMeta(
+        result.storage === 'gridfs'
+          ? `Stored in GridFS · ${formatByteSize(result.sizeBytes)}`
+          : `Local plate · ${formatByteSize(result.sizeBytes)}`,
+      );
+    } catch (err) {
+      setGenerationError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to generate chapter illustration.',
+      );
+    } finally {
+      setIsGeneratingImage(false);
+    }
+  };
+
+  const handleDraftPromptOnly = async () => {
+    setGenerationError(null);
+    setIsGeneratingPrompt(true);
+    setShowPromptDetails(true);
+    try {
+      const data = await postJson<{ result: IllustrationPromptResponse }>(
+        '/api/story/illustration-prompt',
+        buildTargetPayload(),
+      );
+      setPromptUsed(data.result.prompt);
+      if (data.result.caption) setCaption(data.result.caption);
+      if (data.result.artStyle) setArtStyle(data.result.artStyle);
+      setContinuityChecklist(data.result.continuityChecklist ?? []);
+    } catch (err) {
+      setGenerationError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to draft illustration prompt.',
+      );
+    } finally {
+      setIsGeneratingPrompt(false);
+    }
+  };
 
   const handleFile = async (file: File) => {
     setUploadError(null);
+    setGenerationError(null);
     setIsProcessingUpload(true);
     try {
       const processed = await processUploadedIllustration(file);
-      setDataUrl(processed.dataUrl);
-      setUploadMeta(
-        `${processed.width} × ${processed.height}px · ~${processed.approxKb} KB`,
-      );
+      const stored = await uploadIllustrationToGridFs({
+        dataUrl: processed.dataUrl,
+        filename: file.name || 'illustration.webp',
+        storyId: project.id,
+        kind: 'illustration',
+      });
+
+      if (stored) {
+        setDataUrl(stored.url);
+        setMediaId(stored.id);
+        setStorageMode('gridfs');
+        setSizeBytes(stored.sizeBytes);
+        setUploadMeta(
+          `Stored in GridFS · ${processed.width} × ${processed.height}px · ${formatByteSize(stored.sizeBytes)}`,
+        );
+      } else {
+        setDataUrl(processed.dataUrl);
+        setMediaId(undefined);
+        setStorageMode('inline');
+        setSizeBytes(processed.approxKb * 1024);
+        setUploadMeta(
+          `Local draft · ${processed.width} × ${processed.height}px · ~${processed.approxKb} KB`,
+        );
+      }
+      setSource('uploaded');
       if (!caption.trim()) {
         setCaption(defaultCaption);
       }
@@ -180,43 +352,6 @@ export const IllustrationModal: React.FC<IllustrationModalProps> = ({
     }
   };
 
-  const handleGeneratePrompt = async () => {
-    setPromptError(null);
-    setIsGeneratingPrompt(true);
-    try {
-      const payload =
-        target.kind === 'scene'
-          ? {
-              snapshot: buildSnapshot(project),
-              targetKind: 'scene' as const,
-              turnId: target.turn.id,
-              stylePreference,
-              modelConfig,
-            }
-          : {
-              snapshot: buildSnapshot(project),
-              targetKind: 'chapter' as const,
-              chapterId: target.chapter.id,
-              stylePreference,
-              modelConfig,
-            };
-
-      const data = await postJson<{ result: IllustrationPromptResponse }>(
-        '/api/story/illustration-prompt',
-        payload,
-      );
-      setGeneratedBrief(data.result);
-    } catch (err) {
-      setPromptError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to generate illustration prompt.',
-      );
-    } finally {
-      setIsGeneratingPrompt(false);
-    }
-  };
-
   const handleCopyPrompt = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -227,26 +362,22 @@ export const IllustrationModal: React.FC<IllustrationModalProps> = ({
     }
   };
 
-  const handleApplyBriefMetadata = () => {
-    if (!generatedBrief) return;
-    setCaption(generatedBrief.caption);
-    setArtStyle(generatedBrief.artStyle);
-    setPromptUsed(generatedBrief.prompt);
-  };
-
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     if (!dataUrl) {
-      setUploadError('Upload an illustration image first before saving.');
+      setUploadError('Generate or upload an illustration image first before saving.');
       return;
     }
     const saved: StoryIllustration = {
       id: existingIllustration?.id ?? `ill-${Date.now()}`,
       dataUrl,
+      mediaId,
+      storage: storageMode ?? (dataUrl.startsWith('/api/media/') ? 'gridfs' : 'inline'),
+      sizeBytes,
       caption: caption.trim() || defaultCaption,
       artStyle: artStyle.trim() || undefined,
       promptUsed: promptUsed.trim() || undefined,
-      source: 'uploaded',
+      source,
       createdAt: existingIllustration?.createdAt ?? Date.now(),
     };
     onSaveIllustration(saved);
@@ -262,13 +393,18 @@ export const IllustrationModal: React.FC<IllustrationModalProps> = ({
     ? {
         id: 'preview',
         dataUrl,
+        mediaId,
+        storage: storageMode,
+        sizeBytes,
         caption: caption.trim() || defaultCaption,
         artStyle: artStyle.trim() || undefined,
         promptUsed: promptUsed.trim() || undefined,
-        source: 'uploaded',
+        source,
         createdAt: Date.now(),
       }
     : null;
+
+  const isBusy = isGeneratingImage || isGeneratingPrompt || isProcessingUpload;
 
   return (
     <div
@@ -307,66 +443,123 @@ export const IllustrationModal: React.FC<IllustrationModalProps> = ({
           </button>
         </div>
 
+        {/* Mode Switcher */}
+        <div className="px-6 pt-3 border-b border-neutral-200 dark:border-[#263042] flex items-center justify-between gap-3 bg-neutral-50/70 dark:bg-[#0F172A]/60 shrink-0">
+          <div className="flex items-center gap-1" role="tablist" aria-label="Illustration source">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'generate'}
+              onClick={() => setActiveTab('generate')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
+                activeTab === 'generate'
+                  ? 'border-[#1D4ED8] dark:border-[#60A5FA] text-[#1D4ED8] dark:text-[#60A5FA]'
+                  : 'border-transparent text-[#6B7280] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F1F5F9]'
+              }`}
+            >
+              <Wand2 className="w-3.5 h-3.5" />
+              Generate Artwork
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'upload'}
+              onClick={() => setActiveTab('upload')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
+                activeTab === 'upload'
+                  ? 'border-[#1D4ED8] dark:border-[#60A5FA] text-[#1D4ED8] dark:text-[#60A5FA]'
+                  : 'border-transparent text-[#6B7280] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F1F5F9]'
+              }`}
+            >
+              <Upload className="w-3.5 h-3.5" />
+              Upload Image
+            </button>
+          </div>
+          {storageMode === 'gridfs' && (
+            <span className="inline-flex items-center gap-1 text-[11px] font-mono text-[#15803D] dark:text-[#4ADE80] pb-2">
+              <Database className="w-3 h-3" />
+              GridFS{sizeBytes ? ` · ${formatByteSize(sizeBytes)}` : ''}
+            </span>
+          )}
+        </div>
+
         {/* Scrollable Body */}
-        <div className="p-6 space-y-7 overflow-y-auto overscroll-contain flex-1 min-h-0">
-          <p className="text-xs text-[#4B5563] dark:text-[#CBD5E1] bg-neutral-50 dark:bg-[#161E2E] border border-neutral-200 dark:border-[#263042] rounded-lg px-4 py-2.5 leading-relaxed">
-            In-app AI image rendering requires a paid API key, so this studio combines{' '}
-            <span className="font-semibold text-[#111827] dark:text-[#F1F5F9]">
-              Canon Illustration Prompt Generation
-            </span>{' '}
-            (powered by Gemini 4 Hydrogen) with{' '}
-            <span className="font-semibold text-[#111827] dark:text-[#F1F5F9]">
-              Manual Artwork Upload
-            </span>{' '}
-            stored directly in your manuscript and HTML exports.
-          </p>
-
-          {/* Section 1: Canon Illustration Prompt Generator */}
-          <section className="border border-neutral-200 dark:border-[#263042] rounded-xl p-5 space-y-4 bg-white dark:bg-[#111827]">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h3 className="text-base font-semibold text-[#111827] dark:text-[#F1F5F9]">
-                  1. Generate Canon Illustration Prompt
-                </h3>
-                <p className="text-xs text-[#4B5563] dark:text-[#CBD5E1] mt-0.5">
-                  Synthesize a continuity-checked art direction brief from the prose, cast inventories, and Cross-Index.
-                </p>
+        <form onSubmit={handleSave} className="p-6 space-y-6 overflow-y-auto overscroll-contain flex-1 min-h-0">
+          {activeTab === 'generate' ? (
+            <section className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-[#111827] dark:text-[#F1F5F9]">
+                    One-Click Canon Illustration
+                  </h3>
+                  <p className="text-xs text-[#4B5563] dark:text-[#CBD5E1] mt-0.5">
+                    Drafts a continuity-checked brief from your prose and cast, renders the plate in-app, and stores it in MongoDB GridFS.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleGenerateIllustration(false)}
+                  disabled={isBusy}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#1D4ED8] dark:bg-[#2563EB] hover:bg-[#1E40AF] dark:hover:bg-[#1D4ED8] disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0 shadow-xs"
+                >
+                  {isGeneratingImage ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      Generating Plate...
+                    </>
+                  ) : previewIllustration ? (
+                    <>
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Regenerate Illustration
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-3.5 h-3.5" />
+                      Generate Illustration
+                    </>
+                  )}
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={handleGeneratePrompt}
-                disabled={isGeneratingPrompt}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#1D4ED8] dark:bg-[#2563EB] hover:bg-[#1E40AF] dark:hover:bg-[#1D4ED8] disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
-              >
-                {isGeneratingPrompt ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    Crafting Prompt...
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="w-3.5 h-3.5" />
-                    Generate Prompt
-                  </>
-                )}
-              </button>
-            </div>
 
-            <div className="space-y-2">
-              <label
-                htmlFor="illustration-style-pref"
-                className="block text-xs font-medium text-[#111827] dark:text-[#F1F5F9]"
-              >
-                Visual Style &amp; Medium Preference
-              </label>
-              <input
-                id="illustration-style-pref"
-                type="text"
-                value={stylePreference}
-                onChange={(e) => setStylePreference(e.target.value)}
-                placeholder="e.g., Editorial ink & watercolor plate, woodcut engraving, atmospheric film still..."
-                className="w-full px-3.5 py-2 text-sm border border-neutral-300 dark:border-[#334155] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] dark:focus:ring-[#60A5FA]"
-              />
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="md:col-span-2 space-y-1.5">
+                  <label
+                    htmlFor="illustration-style-pref"
+                    className="block text-xs font-medium text-[#111827] dark:text-[#F1F5F9]"
+                  >
+                    Art Style &amp; Medium
+                  </label>
+                  <input
+                    id="illustration-style-pref"
+                    type="text"
+                    value={stylePreference}
+                    onChange={(e) => setStylePreference(e.target.value)}
+                    placeholder="e.g., Editorial ink & watercolor plate, classic oil bookplate..."
+                    className="w-full px-3 py-2 text-sm border border-neutral-300 dark:border-[#334155] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] dark:focus:ring-[#60A5FA]"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="illustration-aspect-ratio"
+                    className="block text-xs font-medium text-[#111827] dark:text-[#F1F5F9]"
+                  >
+                    Frame Aspect Ratio
+                  </label>
+                  <select
+                    id="illustration-aspect-ratio"
+                    value={aspectRatio}
+                    onChange={(e) => setAspectRatio(e.target.value as AspectRatioOption)}
+                    className="w-full px-3 py-2 text-sm border border-neutral-300 dark:border-[#334155] bg-white dark:bg-[#111827] text-[#111827] dark:text-[#F1F5F9] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] dark:focus:ring-[#60A5FA]"
+                  >
+                    {ASPECT_RATIO_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
               <div className="flex flex-wrap items-center gap-1.5">
                 {STYLE_PRESETS.map((preset) => (
                   <button
@@ -383,260 +576,300 @@ export const IllustrationModal: React.FC<IllustrationModalProps> = ({
                   </button>
                 ))}
               </div>
-            </div>
 
-            {promptError && (
-              <div
-                role="alert"
-                className="px-3.5 py-2.5 bg-[#FEF2F2] dark:bg-[#450A0A]/45 border border-[#FECACA] dark:border-[#7F1D1D]/70 rounded-lg flex items-start gap-2 text-xs text-[#991B1B] dark:text-[#FCA5A5]"
-              >
-                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#DC2626] dark:text-[#F87171]" />
-                <div className="flex-1">
-                  <p>{promptError}</p>
-                  <button
-                    type="button"
-                    onClick={handleGeneratePrompt}
-                    className="mt-1 font-semibold underline hover:no-underline"
-                  >
-                    Retry prompt generation
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {generatedBrief && (
-              <div className="pt-3 border-t border-neutral-100 dark:border-[#1E293B] space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-[#111827] dark:text-[#F1F5F9]">
-                    Generated Illustration Prompt
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleApplyBriefMetadata}
-                      className="px-2.5 py-1 text-xs font-medium text-[#1D4ED8] dark:text-[#60A5FA] bg-[#EFF6FF] dark:bg-[#172554]/55 hover:bg-[#DBEAFE] dark:hover:bg-[#1E3A8A]/60 border border-[#BFDBFE] dark:border-[#1E40AF]/70 rounded-md transition-colors whitespace-nowrap"
-                    >
-                      Apply Caption &amp; Notes
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyPrompt(generatedBrief.prompt)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#111827] dark:text-[#F1F5F9] bg-white dark:bg-[#111827] hover:bg-neutral-50 dark:hover:bg-[#1E293B] border border-neutral-200 dark:border-[#263042] rounded-md transition-colors whitespace-nowrap"
-                    >
-                      {copiedPrompt ? (
-                        <>
-                          <Check className="w-3.5 h-3.5 text-[#15803D] dark:text-[#4ADE80]" />
-                          Copied
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3.5 h-3.5" />
-                          Copy Prompt
-                        </>
-                      )}
-                    </button>
+              {generationError && (
+                <div
+                  role="alert"
+                  className="px-3.5 py-2.5 bg-[#FEF2F2] dark:bg-[#450A0A]/45 border border-[#FECACA] dark:border-[#7F1D1D]/70 rounded-lg flex items-start gap-2 text-xs text-[#991B1B] dark:text-[#FCA5A5]"
+                >
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#DC2626] dark:text-[#F87171]" />
+                  <div className="flex-1 space-y-1">
+                    <p>{generationError}</p>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => void handleGenerateIllustration(false)}
+                        className="font-semibold underline hover:no-underline"
+                      >
+                        Retry generation
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDraftPromptOnly()}
+                        className="font-semibold underline hover:no-underline"
+                      >
+                        Draft prompt only
+                      </button>
+                    </div>
                   </div>
                 </div>
+              )}
 
-                <div className="p-3.5 bg-neutral-50 dark:bg-[#161E2E] border border-neutral-200 dark:border-[#263042] rounded-lg text-xs text-[#111827] dark:text-[#F1F5F9] leading-relaxed whitespace-pre-wrap select-all">
-                  {generatedBrief.prompt}
-                </div>
+              {/* Optional Collapsible Prompt & Continuity Controls */}
+              <div className="border border-neutral-200 dark:border-[#263042] rounded-lg overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowPromptDetails((prev) => !prev)}
+                  className="w-full px-3.5 py-2.5 bg-neutral-50 dark:bg-[#161E2E] flex items-center justify-between text-xs font-medium text-[#374151] dark:text-[#CBD5E1] hover:text-[#111827] dark:hover:text-[#F8FAFC] transition-colors"
+                >
+                  <span>Prompt &amp; Canon Continuity Controls (Optional)</span>
+                  {showPromptDetails ? (
+                    <ChevronUp className="w-4 h-4" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4" />
+                  )}
+                </button>
+                {showPromptDetails && (
+                  <div className="p-3.5 space-y-3 bg-white dark:bg-[#111827] border-t border-neutral-200 dark:border-[#263042]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label
+                        htmlFor="illustration-prompt-notes"
+                        className="text-xs font-medium text-[#111827] dark:text-[#F1F5F9]"
+                      >
+                        Canon Art Direction Prompt
+                      </label>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleDraftPromptOnly()}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#111827] dark:text-[#F1F5F9] bg-neutral-50 dark:bg-[#161E2E] hover:bg-neutral-100 dark:hover:bg-[#1E293B] border border-neutral-200 dark:border-[#263042] disabled:opacity-50 rounded-md transition-colors whitespace-nowrap"
+                        >
+                          {isGeneratingPrompt ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Sparkles className="w-3 h-3 text-[#1D4ED8] dark:text-[#60A5FA]" />
+                          )}
+                          Draft Prompt Only
+                        </button>
+                        {promptUsed.trim() && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleGenerateIllustration(true)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#1D4ED8] dark:text-[#60A5FA] bg-[#EFF6FF] dark:bg-[#172554]/55 hover:bg-[#DBEAFE] dark:hover:bg-[#1E3A8A]/60 border border-[#BFDBFE] dark:border-[#1E40AF]/70 disabled:opacity-50 rounded-md transition-colors whitespace-nowrap"
+                            >
+                              <Wand2 className="w-3 h-3" />
+                              Render Edited Prompt
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyPrompt(promptUsed)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#111827] dark:text-[#F1F5F9] bg-white dark:bg-[#111827] hover:bg-neutral-50 dark:hover:bg-[#1E293B] border border-neutral-200 dark:border-[#263042] rounded-md transition-colors whitespace-nowrap"
+                            >
+                              {copiedPrompt ? (
+                                <>
+                                  <Check className="w-3 h-3 text-[#15803D] dark:text-[#4ADE80]" />
+                                  Copied
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3 h-3" />
+                                  Copy
+                                </>
+                              )}
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  <div className="p-3 bg-white dark:bg-[#111827] border border-neutral-200 dark:border-[#263042] rounded-lg">
-                    <p className="font-semibold text-[#111827] dark:text-[#F1F5F9] mb-0.5">
-                      Suggested Caption
-                    </p>
-                    <p className="text-[#4B5563] dark:text-[#CBD5E1] italic">{generatedBrief.caption}</p>
-                  </div>
-                  <div className="p-3 bg-white dark:bg-[#111827] border border-neutral-200 dark:border-[#263042] rounded-lg">
-                    <p className="font-semibold text-[#111827] dark:text-[#F1F5F9] mb-0.5">
-                      Recommended Medium
-                    </p>
-                    <p className="text-[#4B5563] dark:text-[#CBD5E1]">{generatedBrief.artStyle}</p>
-                  </div>
-                </div>
+                    <textarea
+                      id="illustration-prompt-notes"
+                      rows={3}
+                      value={promptUsed}
+                      onChange={(e) => setPromptUsed(e.target.value)}
+                      placeholder="Auto-filled during generation, or write/edit a custom art prompt and click Render Edited Prompt..."
+                      className="w-full px-3 py-2 text-xs border border-neutral-300 dark:border-[#334155] rounded-lg resize-y focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] dark:focus:ring-[#60A5FA]"
+                    />
 
-                {generatedBrief.continuityChecklist.length > 0 && (
-                  <div className="space-y-1">
-                    <p className="text-xs font-semibold text-[#111827] dark:text-[#F1F5F9]">
-                      Canon Visual Continuity Checklist
-                    </p>
-                    <ul className="text-xs text-[#4B5563] dark:text-[#CBD5E1] space-y-1 list-disc pl-4">
-                      {generatedBrief.continuityChecklist.map((item, idx) => (
-                        <li key={idx}>{item}</li>
-                      ))}
-                    </ul>
+                    {continuityChecklist.length > 0 && (
+                      <div className="space-y-1">
+                        <p className="text-xs font-semibold text-[#111827] dark:text-[#F1F5F9]">
+                          Canon Visual Continuity Checks
+                        </p>
+                        <ul className="text-xs text-[#4B5563] dark:text-[#CBD5E1] space-y-1 list-disc pl-4">
+                          {continuityChecklist.map((item, idx) => (
+                            <li key={idx}>{item}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
-            )}
-          </section>
-
-          {/* Section 2: Manual Illustration Upload */}
-          <form onSubmit={handleSave} className="border border-neutral-200 dark:border-[#263042] rounded-xl p-5 space-y-4 bg-white dark:bg-[#111827]">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-base font-semibold text-[#111827] dark:text-[#F1F5F9]">
-                  2. Upload &amp; Attach Illustration
-                </h3>
-                <p className="text-xs text-[#4B5563] dark:text-[#CBD5E1] mt-0.5">
-                  Upload any PNG, JPEG, WebP, or GIF artwork. Images are resized cleanly to stay fast in local storage.
-                </p>
+            </section>
+          ) : (
+            <section className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-[#111827] dark:text-[#F1F5F9]">
+                    Upload Custom Artwork
+                  </h3>
+                  <p className="text-xs text-[#4B5563] dark:text-[#CBD5E1] mt-0.5">
+                    Upload PNG, JPEG, WebP, or GIF artwork. Signed-in uploads are stored as binaries in MongoDB GridFS.
+                  </p>
+                </div>
               </div>
-              {uploadMeta && (
-                <span className="text-xs font-mono tabular-nums text-[#6B7280] dark:text-[#94A3B8]">
-                  {uploadMeta}
-                </span>
-              )}
-            </div>
 
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
-              onChange={handleFileInputChange}
-              className="sr-only"
-              aria-label="Choose illustration image file"
-            />
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                onChange={handleFileInputChange}
+                className="sr-only"
+                aria-label="Choose illustration image file"
+              />
 
-            <div
-              onDragOver={(e) => {
-                e.preventDefault();
-                setIsDragging(true);
-              }}
-              onDragLeave={() => setIsDragging(false)}
-              onDrop={handleDrop}
-              className={`border-2 border-dashed rounded-xl p-5 text-center transition-colors ${
-                isDragging
-                  ? 'border-[#1D4ED8] dark:border-[#60A5FA] bg-[#EFF6FF] dark:bg-[#172554]/55'
-                  : 'border-neutral-300 dark:border-[#334155] bg-neutral-50 dark:bg-[#161E2E] hover:border-neutral-400 dark:hover:border-[#64748B]'
-              }`}
-            >
-              <Upload className="w-5 h-5 text-[#1D4ED8] dark:text-[#60A5FA] mx-auto mb-2" />
-              <p className="text-sm font-medium text-[#111827] dark:text-[#F1F5F9]">
-                {isProcessingUpload
-                  ? 'Optimizing illustration...'
-                  : previewIllustration
-                    ? 'Drop a new image here or browse to replace artwork'
-                    : 'Drag and drop an illustration here, or choose a file'}
-              </p>
-              <p className="text-xs text-[#6B7280] dark:text-[#94A3B8] mt-1">
-                PNG, JPEG, WebP, or GIF up to 20 MB
-              </p>
-              <button
-                type="button"
-                disabled={isProcessingUpload}
-                onClick={() => fileInputRef.current?.click()}
-                className="mt-3 inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium text-[#111827] dark:text-[#F1F5F9] bg-white dark:bg-[#111827] hover:bg-neutral-100 dark:hover:bg-[#263042] border border-neutral-300 dark:border-[#334155] disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
-              >
-                <ImagePlus className="w-3.5 h-3.5 text-[#1D4ED8] dark:text-[#60A5FA]" />
-                {previewIllustration ? 'Choose Replacement Image' : 'Browse Image File'}
-              </button>
-            </div>
-
-            {uploadError && (
               <div
-                role="alert"
-                className="px-3.5 py-2.5 bg-[#FEF2F2] dark:bg-[#450A0A]/45 border border-[#FECACA] dark:border-[#7F1D1D]/70 rounded-lg flex items-center gap-2 text-xs text-[#991B1B] dark:text-[#FCA5A5]"
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDragging(true);
+                }}
+                onDragLeave={() => setIsDragging(false)}
+                onDrop={handleDrop}
+                className={`border-2 border-dashed rounded-xl p-5 text-center transition-colors ${
+                  isDragging
+                    ? 'border-[#1D4ED8] dark:border-[#60A5FA] bg-[#EFF6FF] dark:bg-[#172554]/55'
+                    : 'border-neutral-300 dark:border-[#334155] bg-neutral-50 dark:bg-[#161E2E] hover:border-neutral-400 dark:hover:border-[#64748B]'
+                }`}
               >
-                <AlertTriangle className="w-4 h-4 shrink-0 text-[#DC2626] dark:text-[#F87171]" />
-                <span>{uploadError}</span>
+                <Upload className="w-5 h-5 text-[#1D4ED8] dark:text-[#60A5FA] mx-auto mb-2" />
+                <p className="text-sm font-medium text-[#111827] dark:text-[#F1F5F9]">
+                  {isProcessingUpload
+                    ? 'Optimizing & uploading illustration...'
+                    : previewIllustration
+                      ? 'Drop a new image here or browse to replace artwork'
+                      : 'Drag and drop an illustration here, or choose a file'}
+                </p>
+                <p className="text-xs text-[#6B7280] dark:text-[#94A3B8] mt-1">
+                  PNG, JPEG, WebP, or GIF up to 20 MB (optimized under 5 MB in GridFS)
+                </p>
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="mt-3 inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium text-[#111827] dark:text-[#F1F5F9] bg-white dark:bg-[#111827] hover:bg-neutral-100 dark:hover:bg-[#263042] border border-neutral-300 dark:border-[#334155] disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+                >
+                  <ImagePlus className="w-3.5 h-3.5 text-[#1D4ED8] dark:text-[#60A5FA]" />
+                  {previewIllustration ? 'Choose Replacement Image' : 'Browse Image File'}
+                </button>
               </div>
-            )}
+            </section>
+          )}
 
-            {previewIllustration && (
+          {uploadError && (
+            <div
+              role="alert"
+              className="px-3.5 py-2.5 bg-[#FEF2F2] dark:bg-[#450A0A]/45 border border-[#FECACA] dark:border-[#7F1D1D]/70 rounded-lg flex items-center gap-2 text-xs text-[#991B1B] dark:text-[#FCA5A5]"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0 text-[#DC2626] dark:text-[#F87171]" />
+              <span>{uploadError}</span>
+            </div>
+          )}
+
+          {/* Live Preview */}
+          {isGeneratingImage && !previewIllustration && (
+            <div className="border border-neutral-200 dark:border-[#263042] rounded-xl py-12 px-6 bg-neutral-50 dark:bg-[#161E2E] flex flex-col items-center justify-center text-center gap-2">
+              <Loader2 className="w-6 h-6 animate-spin text-[#1D4ED8] dark:text-[#60A5FA]" />
+              <p className="text-sm font-medium text-[#111827] dark:text-[#F1F5F9]">
+                Composing canon art brief and rendering plate...
+              </p>
+              <p className="text-xs text-[#6B7280] dark:text-[#94A3B8]">
+                This usually takes a few seconds and saves directly to GridFS.
+              </p>
+            </div>
+          )}
+
+          {previewIllustration && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#111827] dark:text-[#F1F5F9]">
+                  Illustration Preview
+                </span>
+                {uploadMeta && (
+                  <span className="text-xs font-mono tabular-nums text-[#6B7280] dark:text-[#94A3B8]">
+                    {uploadMeta}
+                  </span>
+                )}
+              </div>
               <IllustrationFigure
                 illustration={previewIllustration}
                 fallbackAlt={defaultCaption}
                 compact
               />
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label
-                  htmlFor="illustration-caption"
-                  className="block text-xs font-medium text-[#111827] dark:text-[#F1F5F9] mb-1"
-                >
-                  Figure Caption
-                </label>
-                <input
-                  id="illustration-caption"
-                  type="text"
-                  value={caption}
-                  onChange={(e) => setCaption(e.target.value)}
-                  placeholder={defaultCaption}
-                  className="w-full px-3.5 py-2 text-sm border border-neutral-300 dark:border-[#334155] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] dark:focus:ring-[#60A5FA]"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="illustration-art-style"
-                  className="block text-xs font-medium text-[#111827] dark:text-[#F1F5F9] mb-1"
-                >
-                  Art Medium / Credit (Optional)
-                </label>
-                <input
-                  id="illustration-art-style"
-                  type="text"
-                  value={artStyle}
-                  onChange={(e) => setArtStyle(e.target.value)}
-                  placeholder="e.g., Ink wash by studio artist"
-                  className="w-full px-3.5 py-2 text-sm border border-neutral-300 dark:border-[#334155] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] dark:focus:ring-[#60A5FA]"
-                />
-              </div>
             </div>
+          )}
 
+          {/* Caption & Medium */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label
-                htmlFor="illustration-prompt-notes"
+                htmlFor="illustration-caption"
                 className="block text-xs font-medium text-[#111827] dark:text-[#F1F5F9] mb-1"
               >
-                Prompt / Art Direction Notes (Optional)
+                Figure Caption
               </label>
-              <textarea
-                id="illustration-prompt-notes"
-                rows={2}
-                value={promptUsed}
-                onChange={(e) => setPromptUsed(e.target.value)}
-                placeholder="Save the prompt or visual notes used to produce this plate..."
-                className="w-full px-3.5 py-2 text-xs border border-neutral-300 dark:border-[#334155] rounded-lg resize-y focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] dark:focus:ring-[#60A5FA]"
+              <input
+                id="illustration-caption"
+                type="text"
+                value={caption}
+                onChange={(e) => setCaption(e.target.value)}
+                placeholder={defaultCaption}
+                className="w-full px-3.5 py-2 text-sm border border-neutral-300 dark:border-[#334155] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] dark:focus:ring-[#60A5FA]"
               />
             </div>
+            <div>
+              <label
+                htmlFor="illustration-art-style"
+                className="block text-xs font-medium text-[#111827] dark:text-[#F1F5F9] mb-1"
+              >
+                Art Medium / Credit (Optional)
+              </label>
+              <input
+                id="illustration-art-style"
+                type="text"
+                value={artStyle}
+                onChange={(e) => setArtStyle(e.target.value)}
+                placeholder="e.g., Editorial ink & watercolor plate"
+                className="w-full px-3.5 py-2 text-sm border border-neutral-300 dark:border-[#334155] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] dark:focus:ring-[#60A5FA]"
+              />
+            </div>
+          </div>
 
-            <div className="pt-3 border-t border-neutral-200 dark:border-[#263042] flex flex-wrap items-center justify-between gap-3">
-              <div>
-                {existingIllustration && (
-                  <button
-                    type="button"
-                    onClick={handleRemove}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#DC2626] dark:text-[#F87171] hover:bg-[#FEF2F2] dark:hover:bg-[#450A0A]/60 border border-[#FECACA] dark:border-[#7F1D1D]/70 rounded-lg transition-colors whitespace-nowrap"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Remove Illustration
-                  </button>
-                )}
-              </div>
-              <div className="flex items-center gap-3">
+          {/* Footer Actions */}
+          <div className="pt-3 border-t border-neutral-200 dark:border-[#263042] flex flex-wrap items-center justify-between gap-3">
+            <div>
+              {existingIllustration && (
                 <button
                   type="button"
-                  onClick={onClose}
-                  className="px-4 py-2 text-sm font-medium text-[#4B5563] dark:text-[#CBD5E1] hover:text-[#111827] dark:hover:text-[#F8FAFC]"
+                  onClick={handleRemove}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#DC2626] dark:text-[#F87171] hover:bg-[#FEF2F2] dark:hover:bg-[#450A0A]/60 border border-[#FECACA] dark:border-[#7F1D1D]/70 rounded-lg transition-colors whitespace-nowrap"
                 >
-                  Cancel
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Remove Illustration
                 </button>
-                <button
-                  type="submit"
-                  disabled={!dataUrl || isProcessingUpload}
-                  className="px-5 py-2 text-sm font-medium text-white bg-[#1D4ED8] dark:bg-[#2563EB] hover:bg-[#1E40AF] dark:hover:bg-[#1D4ED8] disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
-                >
-                  Save Illustration
-                </button>
-              </div>
+              )}
             </div>
-          </form>
-        </div>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 text-sm font-medium text-[#4B5563] dark:text-[#CBD5E1] hover:text-[#111827] dark:hover:text-[#F8FAFC]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={!dataUrl || isBusy}
+                className="px-5 py-2 text-sm font-medium text-white bg-[#1D4ED8] dark:bg-[#2563EB] hover:bg-[#1E40AF] dark:hover:bg-[#1D4ED8] disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+              >
+                Save Illustration
+              </button>
+            </div>
+          </div>
+        </form>
       </div>
     </div>
   );

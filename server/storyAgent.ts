@@ -253,19 +253,28 @@ export class UpstreamQuotaError extends Error {
 export function formatGeminiError(
   err: unknown,
   fallback: string,
-  context: 'narrative' | 'tts' | 'transcribe' = 'narrative',
+  context: 'narrative' | 'tts' | 'transcribe' | 'image' = 'narrative',
 ): string {
   const raw = err instanceof Error ? err.message : String(err || '');
   if (/API_KEY_INVALID|PERMISSION_DENIED|403|401/i.test(raw)) {
+    if (context === 'image') {
+      return 'Image rendering requires a billing-enabled Gemini API key with access to gemini-3.1-flash-lite-image. Check Settings > Secrets or use Prompt Only + manual upload.';
+    }
     return 'Gemini API key is missing or unauthorized. Check your GEMINI_API_KEY in Settings > Secrets.';
   }
   if (/RESOURCE_EXHAUSTED|429/i.test(raw)) {
     if (context === 'tts') {
       return 'Text-to-Speech rate or daily quota limit reached (429). Free-tier TTS allows a limited number of requests per day — please wait before retrying or check billing in Settings > Secrets.';
     }
+    if (context === 'image') {
+      return 'Image generation rate or quota limit reached (429). Please retry shortly or verify billing for gemini-3.1-flash-lite-image in Settings > Secrets.';
+    }
     return 'Gemini API rate or quota limit reached (429). Retry shortly, switch to Gemini 3.1 Flash Lite, or check billing in Settings > Secrets.';
   }
   if (/NOT_FOUND|404/i.test(raw)) {
+    if (context === 'image') {
+      return 'The image generation model (gemini-3.1-flash-lite-image) is unavailable for the current API key.';
+    }
     return 'Requested Gemini model was not found. Switch to Gemini 4 Hydrogen or Gemini 3.1 Flash Lite in Model Settings.';
   }
   if (/ETIMEDOUT|ECONNRESET|timeout|timed out|504|DEADLINE_EXCEEDED/i.test(raw)) {
@@ -343,6 +352,8 @@ export interface DeduceUniverseInput {
   setting: string;
   tone: string;
   premise: string;
+  initialChapter?: string;
+  initialChapterTitle?: string;
   seedCharacters?: SeedCharacterInput[];
 }
 
@@ -397,7 +408,41 @@ export async function deduceUniverseAndCast(
       ? JSON.stringify(input.seedCharacters, null, 2)
       : 'None explicitly provided. Deduce 3 to 4 iconic canon or contextually fitting characters for this universe and premise, including a clear Protagonist.';
 
-  const prompt = `
+  const hasInitialChapter = Boolean(input.initialChapter && input.initialChapter.trim());
+  const chapterParagraphs = hasInitialChapter
+    ? input.initialChapter!
+        .replace(/\r\n/g, '\n')
+        .split(/\n\s*\n+/)
+        .map((p) => p.replace(/\n+/g, ' ').trim())
+        .filter(Boolean)
+    : [];
+  const normalizedChapterParagraphs =
+    chapterParagraphs.length > 0
+      ? chapterParagraphs
+      : hasInitialChapter
+        ? [input.initialChapter!.trim()]
+        : [];
+
+  const prompt = hasInitialChapter
+    ? `
+Universe / Fictional Source: ${input.universe}
+Setting & Era: ${input.setting}
+Tone & Genre: ${input.tone}
+Title Suggestion: ${input.title || '(Generate a fitting literary title)'}
+Author's Chapter 1 Title: ${input.initialChapterTitle || '(Infer a fitting chapter/scene title)'}
+
+AUTHOR'S INITIAL CHAPTER (PRESERVE THIS AS THE CANONICAL OPENING CHAPTER — DO NOT CONTRADICT IT):
+${input.initialChapter!.slice(0, 24000)}
+
+User-Provided Seed Characters (respect any explicit traits/pros/flaws provided; deduce all characters present or strongly implied in the Initial Chapter along with canon or contextually fitting traits, voice, inventory, and relationships):
+${seedDesc}
+
+Tasks:
+1. Build the cast of 3-6 characters grounded in the Author's Initial Chapter and seed characters. Faithfully honor fictional canon psychology if this is an established universe.
+2. Build an initial Cross-Index of 5-7 essential lore anchors extracted from the Initial Chapter and universe rules ('world_rule', 'location', 'item', 'timeline', 'plot_thread').
+3. For openingTurn: extract the accurate sceneTitle, location, inStoryTime, activeCharacters, continuityNotes, a 1-paragraph summary in prose (the server will preserve the author's verbatim chapter prose), and 3-4 distinct, consequential continuation choices that pick up seamlessly from the end of the author's Initial Chapter.
+`
+    : `
 Universe / Fictional Source: ${input.universe}
 Setting & Era: ${input.setting}
 Tone & Genre: ${input.tone}
@@ -570,21 +615,31 @@ Tasks:
     consequenceHint: ch.consequenceHint,
   }));
 
+  const now = Date.now();
+  const chapterTitle =
+    input.initialChapterTitle?.trim() || parsed.openingTurn.sceneTitle || 'Chapter 1';
   const turn1: StoryTurn = {
-    id: `turn-${Date.now()}-1`,
+    id: `turn-${now}-1`,
     turnNumber: 1,
-    sceneTitle: parsed.openingTurn.sceneTitle,
-    location: parsed.openingTurn.location,
-    inStoryTime: parsed.openingTurn.inStoryTime,
+    sceneTitle: chapterTitle,
+    location: parsed.openingTurn.location || input.setting,
+    inStoryTime: parsed.openingTurn.inStoryTime || 'Chapter 1',
     userAction: null,
-    prose: parsed.openingTurn.prose,
+    prose:
+      hasInitialChapter && normalizedChapterParagraphs.length > 0
+        ? normalizedChapterParagraphs
+        : parsed.openingTurn.prose,
     choices,
     selectedChoiceId: null,
     activeCharacters: parsed.openingTurn.activeCharacters,
     continuityNotes: parsed.openingTurn.continuityNotes,
     continuityWarning: null,
-    timestamp: Date.now(),
+    timestamp: now,
   };
+
+  const chapterSummary = hasInitialChapter
+    ? parsed.openingTurn.prose?.[0]?.trim() || input.premise
+    : undefined;
 
   return {
     title: input.title?.trim() || parsed.title,
@@ -596,6 +651,20 @@ Tasks:
     characters,
     crossIndex,
     turns: [turn1],
+    ...(hasInitialChapter
+      ? {
+          chapters: [
+            {
+              id: `chap-${now}-1`,
+              chapterNumber: 1,
+              title: chapterTitle,
+              summary: chapterSummary || input.premise,
+              turnIds: [turn1.id],
+              mergedAt: now,
+            },
+          ],
+        }
+      : {}),
   };
 }
 
@@ -2324,6 +2393,158 @@ INSTRUCTIONS:
   };
 }
 
+export const DEFAULT_IMAGE_MODEL = 'gemini-3.1-flash-lite-image';
+
+export type IllustrationAspectRatio = '16:9' | '4:3' | '3:2' | '1:1';
+
+export interface GenerateIllustrationImageInput {
+  snapshot: StorySnapshot;
+  targetKind: 'scene' | 'chapter';
+  turnId?: string;
+  chapterId?: string;
+  stylePreference?: string;
+  customPrompt?: string;
+  caption?: string;
+  artStyle?: string;
+  aspectRatio?: IllustrationAspectRatio;
+}
+
+export interface GeneratedIllustrationImageResult {
+  imageBase64: string;
+  mimeType: string;
+  prompt: string;
+  caption: string;
+  artStyle: string;
+  continuityChecklist: string[];
+  aspectRatio: IllustrationAspectRatio;
+  modelUsed: string;
+}
+
+function extractImageFromInteraction(interaction: unknown): {
+  data: string;
+  mimeType: string;
+} | null {
+  if (!interaction || typeof interaction !== 'object') return null;
+  const obj = interaction as {
+    output_image?: { data?: string; mime_type?: string };
+    steps?: Array<{
+      type?: string;
+      outputs?: Array<{ type?: string; data?: string; mime_type?: string }>;
+    }>;
+  };
+
+  if (obj.output_image && typeof obj.output_image.data === 'string' && obj.output_image.data.trim()) {
+    return {
+      data: obj.output_image.data.trim(),
+      mimeType: obj.output_image.mime_type || 'image/png',
+    };
+  }
+
+  if (Array.isArray(obj.steps)) {
+    for (const step of obj.steps) {
+      if (step?.type === 'model_output' && Array.isArray(step.outputs)) {
+        for (const block of step.outputs) {
+          if (block?.type === 'image' && typeof block.data === 'string' && block.data.trim()) {
+            return {
+              data: block.data.trim(),
+              mimeType: block.mime_type || 'image/png',
+            };
+          }
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
+export async function generateIllustrationImage(
+  input: GenerateIllustrationImageInput,
+  modelConfig?: Partial<ModelConfig>,
+): Promise<GeneratedIllustrationImageResult> {
+  const aspectRatio: IllustrationAspectRatio =
+    input.aspectRatio === '4:3' ||
+    input.aspectRatio === '3:2' ||
+    input.aspectRatio === '1:1' ||
+    input.aspectRatio === '16:9'
+      ? input.aspectRatio
+      : '16:9';
+
+  let brief: IllustrationPromptResult;
+  if (input.customPrompt && input.customPrompt.trim()) {
+    const defaultCaption =
+      input.targetKind === 'chapter'
+        ? (() => {
+            const ch = (input.snapshot.chapters ?? []).find((c) => c.id === input.chapterId);
+            return ch
+              ? `Chapter ${String(ch.chapterNumber).padStart(2, '0')} — ${ch.title}`
+              : input.snapshot.title;
+          })()
+        : (() => {
+            const t = input.snapshot.turns.find((x) => x.id === input.turnId);
+            return t
+              ? `Scene ${String(t.turnNumber).padStart(2, '0')} — ${t.sceneTitle}`
+              : input.snapshot.title;
+          })();
+
+    brief = {
+      prompt: input.customPrompt.trim(),
+      caption: input.caption?.trim() || defaultCaption,
+      artStyle:
+        input.artStyle?.trim() ||
+        input.stylePreference?.trim() ||
+        'Editorial bookplate illustration',
+      continuityChecklist: [],
+    };
+  } else {
+    brief = await generateIllustrationPrompt(
+      {
+        snapshot: input.snapshot,
+        targetKind: input.targetKind,
+        turnId: input.turnId,
+        chapterId: input.chapterId,
+        stylePreference: input.stylePreference,
+      },
+      modelConfig,
+    );
+  }
+
+  const ai = getClient();
+  const renderPrompt = [
+    brief.prompt,
+    brief.artStyle ? `Art medium and style: ${brief.artStyle}.` : '',
+    'No overlaid text, no captions, no borders, no watermarks.',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const interaction = await ai.interactions.create({
+    model: DEFAULT_IMAGE_MODEL,
+    input: renderPrompt,
+    response_format: {
+      type: 'image',
+      aspect_ratio: aspectRatio,
+    },
+    store: false,
+  });
+
+  const extracted = extractImageFromInteraction(interaction);
+  if (!extracted) {
+    throw new Error('Image model returned no image output. Please adjust the prompt and retry.');
+  }
+
+  return {
+    imageBase64: extracted.data,
+    mimeType: extracted.mimeType,
+    prompt: brief.prompt,
+    caption: brief.caption,
+    artStyle: brief.artStyle,
+    continuityChecklist: brief.continuityChecklist,
+    aspectRatio,
+    modelUsed: DEFAULT_IMAGE_MODEL,
+  };
+}
+
 export interface ImportedStoryEnrichmentPayload {
   title?: string;
   universe?: string;
@@ -2522,3 +2743,64 @@ Tasks:
 
   return parsed;
 }
+
+export async function generateBranchContinuation(
+  snapshot: StorySnapshot,
+  targetTurnId?: string,
+  modelConfig?: Partial<ModelConfig>,
+): Promise<{ suggestions: Array<{ label: string; intent: string; proseSuggestion: string }> }> {
+  const ai = getClient();
+  const { model, thinkingLevel } = resolveModelConfig(
+    modelConfig,
+    ThinkingLevel.MEDIUM,
+  );
+  const turn = targetTurnId
+    ? snapshot.turns.find((t) => t.id === targetTurnId) ?? snapshot.turns[snapshot.turns.length - 1]
+    : snapshot.turns[snapshot.turns.length - 1];
+
+  const prompt = `
+UNIVERSE: ${snapshot.universe}
+SETTING: ${snapshot.setting}
+TONE: ${snapshot.tone}
+CURRENT SCENE TITLE: ${turn?.sceneTitle ?? 'Current Scene'}
+PROSE SO FAR:
+${turn?.prose?.join('\n\n') ?? ''}
+
+Task: Generate 3 distinct AI-assisted branch continuation suggestions matching the author's tone and style. Each suggestion must have a short action label, author intent, and a 2-sentence continuation prose snippet.
+`;
+
+  const response = await ai.models.generateContent({
+    model,
+    contents: prompt,
+    config: {
+      systemInstruction:
+        'You are an expert creative writing partner and narrative continuation architect.',
+      ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          suggestions: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                label: { type: Type.STRING },
+                intent: { type: Type.STRING },
+                proseSuggestion: { type: Type.STRING },
+              },
+              required: ['label', 'intent', 'proseSuggestion'],
+            },
+          },
+        },
+        required: ['suggestions'],
+      },
+    },
+  });
+
+  return safeParseJson<{ suggestions: Array<{ label: string; intent: string; proseSuggestion: string }> }>(
+    response.text,
+    'Failed to generate branch continuations.',
+  );
+}
+

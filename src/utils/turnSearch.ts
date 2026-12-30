@@ -131,7 +131,7 @@ export function matchStoryTurns(
     // 1. Strict turn/scene prefix like "#2", "scene 2", "turn 02"
     if (isStrictTurnPrefix && parsedTurnNumber !== null) {
       if (turn.turnNumber === parsedTurnNumber) {
-        reasons.push(`Scene ${String(turn.turnNumber).padStart(2, '0')}`);
+        reasons.push(`Turn ${String(turn.turnNumber).padStart(2, '0')}`);
         results.push({ turn, reasons });
       }
       continue;
@@ -140,7 +140,7 @@ export function matchStoryTurns(
     // 2. Pure digits (e.g. "2" or "02") when matching a turn number directly
     if (pureDigitsMatch && parsedTurnNumber !== null && hasExactTurnNumberMatch) {
       if (turn.turnNumber === parsedTurnNumber) {
-        reasons.push(`Scene ${String(turn.turnNumber).padStart(2, '0')}`);
+        reasons.push(`Turn ${String(turn.turnNumber).padStart(2, '0')}`);
         results.push({ turn, reasons });
       }
       continue;
@@ -207,7 +207,7 @@ export function matchStoryTurns(
       (metaHaystack.includes(normalizedQuery) ||
         notesHaystack.includes(normalizedQuery))
     ) {
-      reasons.push('Scene details');
+      reasons.push('Turn details');
     }
 
     results.push({ turn, reasons });

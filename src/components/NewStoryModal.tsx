@@ -15,7 +15,14 @@ import {
 } from 'lucide-react';
 import { UNIVERSE_TEMPLATES, UniverseTemplate } from '../data/presets';
 import { useModalScrollLock } from '../hooks/useModalScrollLock';
-import { ModelConfig, StoryProject, StorySnapshot } from '../types/story';
+import {
+  CharacterProfile,
+  CrossIndexEntry,
+  ModelConfig,
+  StoryProject,
+  StorySnapshot,
+  StoryTurn,
+} from '../types/story';
 import { createDefaultTagsForProject } from '../utils/ao3Tags';
 import { postJson } from '../utils/api';
 import { DictaquillButton } from './DictaquillButton';
@@ -23,6 +30,21 @@ import { ImportStoryPanel } from './ImportStoryPanel';
 import { ModelConfigPanel } from './ModelConfigPanel';
 
 export type NewStoryModalMode = 'presets' | 'custom' | 'import' | 'library';
+type CustomStartSource = 'prompt' | 'chapter';
+
+function splitChapterParagraphs(rawText: string): string[] {
+  const normalized = rawText.replace(/\r\n/g, '\n').trim();
+  if (!normalized) return [];
+  const blocks = normalized
+    .split(/\n\s*\n+/)
+    .map((block) => block.replace(/\n+/g, ' ').trim())
+    .filter(Boolean);
+  if (blocks.length > 0) return blocks;
+  return normalized
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
 
 interface SeedRow {
   id: string;
@@ -103,6 +125,7 @@ export const NewStoryModal: React.FC<NewStoryModalProps> = ({
   }, [stories, libraryQuery]);
 
   // Custom Universe Builder state
+  const [startSource, setStartSource] = useState<CustomStartSource>('prompt');
   const [universe, setUniverse] = useState('Harry Potter (Wizarding World)');
   const [title, setTitle] = useState('');
   const [setting, setSetting] = useState('Hogwarts Castle · Autumn 1996');
@@ -110,6 +133,9 @@ export const NewStoryModal: React.FC<NewStoryModalProps> = ({
   const [premise, setPremise] = useState(
     'An unrecorded portrait in the Slytherin common room begins speaking in Parseltongue to third-year students during the night before Hogsmeade weekend.',
   );
+  const [initialChapterTitle, setInitialChapterTitle] = useState('');
+  const [initialChapterText, setInitialChapterText] = useState('');
+  const [deduceFromChapter, setDeduceFromChapter] = useState(false);
   const [seeds, setSeeds] = useState<SeedRow[]>([
     { id: 's1', name: 'Harry Potter', role: 'Protagonist', notes: '' },
     { id: 's2', name: 'Luna Lovegood', role: 'Companion', notes: '' },
@@ -117,6 +143,15 @@ export const NewStoryModal: React.FC<NewStoryModalProps> = ({
   ]);
   const [isGenerating, setIsGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const initialChapterParagraphs = useMemo(
+    () => splitChapterParagraphs(initialChapterText),
+    [initialChapterText],
+  );
+  const initialChapterWordCount = useMemo(() => {
+    const cleaned = initialChapterText.trim();
+    return cleaned ? cleaned.split(/\s+/).length : 0;
+  }, [initialChapterText]);
 
   useModalScrollLock(isOpen);
 
@@ -148,28 +183,189 @@ export const NewStoryModal: React.FC<NewStoryModalProps> = ({
   const handleCreateCustom = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!universe.trim() || !setting.trim() || !premise.trim()) {
+    const trimmedUniverse = universe.trim();
+    const trimmedSetting = setting.trim();
+    const trimmedTone = tone.trim() || 'Character-Driven Literary Fiction';
+    const validSeeds = seeds
+      .filter((s) => s.name.trim().length > 0)
+      .map((s) => ({
+        name: s.name.trim(),
+        role: s.role,
+        notes: s.notes.trim() || undefined,
+      }));
+
+    if (startSource === 'chapter') {
+      const paragraphs = splitChapterParagraphs(initialChapterText);
+      if (!trimmedUniverse || !trimmedSetting || paragraphs.length === 0) {
+        setError('Please enter a universe, setting, and initial chapter prose.');
+        return;
+      }
+
+      const chapterTitle = initialChapterTitle.trim() || 'Chapter 1';
+      const derivedPremise =
+        paragraphs.join(' ').slice(0, 420).trim() ||
+        `Opening chapter set in ${trimmedSetting}.`;
+
+      if (!deduceFromChapter) {
+        const now = Date.now();
+        const storyTitle =
+          title.trim() ||
+          (initialChapterTitle.trim() && !/^chapter\s+\d+$/i.test(initialChapterTitle.trim())
+            ? initialChapterTitle.trim()
+            : `${trimmedUniverse} Chronicle`);
+
+        const characters: CharacterProfile[] = validSeeds.map((seed, idx) => ({
+          id: `char-${now}-${idx + 1}`,
+          name: seed.name,
+          role: seed.role,
+          origin: 'original',
+          summary: seed.notes || `Introduced in ${chapterTitle}.`,
+          pros: ['Resourceful'],
+          flaws: ['Guarded'],
+          motivation: 'Navigate the unfolding conflict.',
+          voiceAndMannerisms: 'Consistent with the opening chapter.',
+          status: 'Active',
+          location: trimmedSetting,
+          inventory: [],
+          relationships: [],
+          deducedFromContext: false,
+        }));
+
+        const protagonist =
+          characters.find((c) => c.role === 'Protagonist') ?? characters[0];
+
+        const crossIndex: CrossIndexEntry[] = [
+          {
+            id: `ci-${now}-1`,
+            category: 'location',
+            title: trimmedSetting.slice(0, 120),
+            detail: `Primary opening setting in ${trimmedUniverse} (${trimmedTone}).`,
+            tags: ['setting', 'chapter-1'],
+            status: 'active',
+            introducedAtTurn: 1,
+            lastVerifiedTurn: 1,
+            pinned: true,
+          },
+        ];
+
+        const turn1: StoryTurn = {
+          id: `turn-${now}-1`,
+          turnNumber: 1,
+          sceneTitle: chapterTitle,
+          location: trimmedSetting,
+          inStoryTime: 'Chapter 1',
+          userAction: null,
+          prose: paragraphs,
+          choices: [
+            {
+              id: `choice-${now}-1`,
+              label: 'Continue directly from the end of Chapter 1',
+              intent: 'Advance the immediate scene momentum',
+              consequenceHint: 'Picks up seamlessly from your opening chapter.',
+            },
+            {
+              id: `choice-${now}-2`,
+              label: 'Shift perspective to another character in the cast',
+              intent: 'Broaden tension and reveal hidden motives',
+              consequenceHint: 'Explores parallel events unfolding nearby.',
+            },
+            {
+              id: `choice-${now}-3`,
+              label: 'Introduce an unexpected complication',
+              intent: 'Escalate stakes right after the opening',
+              consequenceHint: 'Challenges the status quo established in Chapter 1.',
+            },
+          ],
+          selectedChoiceId: null,
+          activeCharacters: characters.map((c) => c.name),
+          continuityNotes: ['Authored directly as Initial Chapter 1.'],
+          continuityWarning: null,
+          timestamp: now,
+        };
+
+        const snapshot: StorySnapshot = {
+          title: storyTitle,
+          universe: trimmedUniverse,
+          setting: trimmedSetting,
+          tone: trimmedTone,
+          premise: derivedPremise,
+          protagonistId: protagonist?.id ?? '',
+          characters,
+          crossIndex,
+          turns: [turn1],
+          chapters: [
+            {
+              id: `chap-${now}-1`,
+              chapterNumber: 1,
+              title: chapterTitle,
+              summary: derivedPremise,
+              turnIds: [turn1.id],
+              mergedAt: now,
+            },
+          ],
+        };
+
+        const newProject: StoryProject = {
+          ...snapshot,
+          id: `proj-${now}`,
+          isPrivate: createPrivate,
+          tags: createDefaultTagsForProject(snapshot),
+          savePoints: [],
+          updatedAt: now,
+        };
+        onLoadProject(newProject);
+        onClose();
+        return;
+      }
+
+      setIsGenerating(true);
+      try {
+        const data = await postJson<{ snapshot: StorySnapshot }>(
+          '/api/story/deduce-universe',
+          {
+            title: title.trim() || undefined,
+            universe: trimmedUniverse,
+            setting: trimmedSetting,
+            tone: trimmedTone,
+            initialChapter: initialChapterText.trim(),
+            initialChapterTitle: chapterTitle,
+            seedCharacters: validSeeds,
+            modelConfig,
+          },
+        );
+
+        const newProject: StoryProject = {
+          ...data.snapshot,
+          id: `proj-${Date.now()}`,
+          isPrivate: createPrivate,
+          tags: createDefaultTagsForProject(data.snapshot),
+          savePoints: [],
+          updatedAt: Date.now(),
+        };
+        onLoadProject(newProject);
+        onClose();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Something went wrong.');
+      } finally {
+        setIsGenerating(false);
+      }
+      return;
+    }
+
+    if (!trimmedUniverse || !trimmedSetting || !premise.trim()) {
       setError('Please enter a universe, setting, and opening premise.');
       return;
     }
 
     setIsGenerating(true);
     try {
-      const validSeeds = seeds
-        .filter((s) => s.name.trim().length > 0)
-        .map((s) => ({
-          name: s.name.trim(),
-          role: s.role,
-          notes: s.notes.trim() || undefined,
-        }));
-
       const data = await postJson<{ snapshot: StorySnapshot }>(
         '/api/story/deduce-universe',
         {
           title: title.trim() || undefined,
-          universe: universe.trim(),
-          setting: setting.trim(),
-          tone: tone.trim(),
+          universe: trimmedUniverse,
+          setting: trimmedSetting,
+          tone: trimmedTone,
           premise: premise.trim(),
           seedCharacters: validSeeds,
           modelConfig,
@@ -346,7 +542,7 @@ export const NewStoryModal: React.FC<NewStoryModalProps> = ({
                             {story.universe} <span aria-hidden="true">·</span>{' '}
                             <span className="font-mono tabular-nums">
                               {story.turns.length}{' '}
-                              {story.turns.length === 1 ? 'scene' : 'scenes'}
+                              {story.turns.length === 1 ? 'turn' : 'turns'}
                             </span>{' '}
                             {chapterCount > 0 && (
                               <>
@@ -672,29 +868,140 @@ export const NewStoryModal: React.FC<NewStoryModalProps> = ({
                 </div>
               </div>
 
-              <div>
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-                  <label className="block text-sm font-medium text-[#111827] dark:text-[#F1F5F9]">
-                    Opening Premise
-                  </label>
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div
+                    role="tablist"
+                    aria-label="Story opening method"
+                    className="inline-flex flex-wrap items-center gap-1 p-1 bg-neutral-100 dark:bg-[#1E293B] rounded-lg"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={startSource === 'prompt'}
+                      onClick={() => {
+                        setStartSource('prompt');
+                        setError(null);
+                      }}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        startSource === 'prompt'
+                          ? 'bg-white dark:bg-[#111827] text-[#111827] dark:text-[#F1F5F9] shadow-sm'
+                          : 'text-[#6B7280] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F8FAFC]'
+                      }`}
+                    >
+                      Opening Premise (Prompt)
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={startSource === 'chapter'}
+                      onClick={() => {
+                        setStartSource('chapter');
+                        setError(null);
+                      }}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        startSource === 'chapter'
+                          ? 'bg-white dark:bg-[#111827] text-[#111827] dark:text-[#F1F5F9] shadow-sm'
+                          : 'text-[#6B7280] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F8FAFC]'
+                      }`}
+                    >
+                      Initial Chapter
+                    </button>
+                  </div>
                   <DictaquillButton
                     disabled={isGenerating}
                     contextHint={`${universe}. ${setting}`}
-                    onTranscribe={(dictated) =>
-                      setPremise((prev) =>
-                        prev.trim() ? `${prev.trimEnd()} ${dictated}` : dictated,
-                      )
-                    }
+                    onTranscribe={(dictated) => {
+                      if (startSource === 'chapter') {
+                        setInitialChapterText((prev) =>
+                          prev.trim() ? `${prev.trimEnd()}\n\n${dictated}` : dictated,
+                        );
+                      } else {
+                        setPremise((prev) =>
+                          prev.trim() ? `${prev.trimEnd()} ${dictated}` : dictated,
+                        );
+                      }
+                    }}
                   />
                 </div>
-                <textarea
-                  rows={3}
-                  maxLength={32000}
-                  value={premise}
-                  onChange={(e) => setPremise(e.target.value)}
-                  placeholder="Describe or dictate the inciting situation or conflict..."
-                  className="w-full px-3.5 py-2.5 text-sm border border-neutral-300 dark:border-[#334155] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] dark:focus:ring-[#60A5FA] focus:border-[#1D4ED8] dark:focus:border-[#60A5FA]"
-                />
+
+                {startSource === 'prompt' ? (
+                  <div>
+                    <label
+                      htmlFor="custom-story-premise"
+                      className="block text-sm font-medium text-[#111827] dark:text-[#F1F5F9] mb-1.5"
+                    >
+                      Opening Premise
+                    </label>
+                    <textarea
+                      id="custom-story-premise"
+                      rows={3}
+                      maxLength={32000}
+                      value={premise}
+                      onChange={(e) => setPremise(e.target.value)}
+                      placeholder="Describe or dictate the inciting situation or conflict..."
+                      className="w-full px-3.5 py-2.5 text-sm border border-neutral-300 dark:border-[#334155] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] dark:focus:ring-[#60A5FA] focus:border-[#1D4ED8] dark:focus:border-[#60A5FA]"
+                    />
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div>
+                      <label
+                        htmlFor="initial-chapter-title"
+                        className="block text-sm font-medium text-[#111827] dark:text-[#F1F5F9] mb-1.5"
+                      >
+                        Initial Chapter Title (Optional)
+                      </label>
+                      <input
+                        id="initial-chapter-title"
+                        type="text"
+                        maxLength={200}
+                        value={initialChapterTitle}
+                        onChange={(e) => setInitialChapterTitle(e.target.value)}
+                        placeholder="e.g., Chapter 1: The Whispering Portrait"
+                        className="w-full px-3.5 py-2 text-sm border border-neutral-300 dark:border-[#334155] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] dark:focus:ring-[#60A5FA] focus:border-[#1D4ED8] dark:focus:border-[#60A5FA]"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                        <label
+                          htmlFor="initial-chapter-text"
+                          className="block text-sm font-medium text-[#111827] dark:text-[#F1F5F9]"
+                        >
+                          Initial Chapter Prose
+                        </label>
+                        <span className="text-xs font-mono tabular-nums text-[#6B7280] dark:text-[#94A3B8]">
+                          {initialChapterWordCount} {initialChapterWordCount === 1 ? 'word' : 'words'} ·{' '}
+                          {initialChapterParagraphs.length}{' '}
+                          {initialChapterParagraphs.length === 1 ? 'paragraph' : 'paragraphs'}
+                        </span>
+                      </div>
+                      <textarea
+                        id="initial-chapter-text"
+                        rows={7}
+                        maxLength={60000}
+                        value={initialChapterText}
+                        onChange={(e) => setInitialChapterText(e.target.value)}
+                        placeholder="Write or paste your opening chapter directly. Separate paragraphs with blank lines—your prose is preserved verbatim as Chapter 1."
+                        className="w-full px-3.5 py-2.5 text-sm font-editorial leading-relaxed border border-neutral-300 dark:border-[#334155] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] dark:focus:ring-[#60A5FA] focus:border-[#1D4ED8] dark:focus:border-[#60A5FA]"
+                      />
+                    </div>
+                    <label className="flex items-start gap-2.5 p-3 border border-neutral-200 dark:border-[#263042] rounded-lg bg-[#F8FAFC] dark:bg-[#161E2E] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={deduceFromChapter}
+                        onChange={(e) => setDeduceFromChapter(e.target.checked)}
+                        className="mt-0.5 accent-[#1D4ED8]"
+                      />
+                      <span className="text-xs text-[#374151] dark:text-[#CBD5E1]">
+                        <span className="font-semibold text-[#111827] dark:text-[#F1F5F9] block">
+                          Deduce Cast, Cross-Index &amp; Choices with AI
+                        </span>
+                        Your chapter prose stays untouched. Leave unchecked to start writing immediately without an AI call.
+                      </span>
+                    </label>
+                  </div>
+                )}
               </div>
 
               {/* Seed Characters */}
@@ -811,8 +1118,20 @@ export const NewStoryModal: React.FC<NewStoryModalProps> = ({
                   disabled={isGenerating}
                   className="inline-flex items-center gap-2 px-5 py-2 text-sm font-medium text-white bg-[#1D4ED8] dark:bg-[#2563EB] hover:bg-[#1E40AF] dark:hover:bg-[#1D4ED8] disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
                 >
-                  <Sparkles className="w-4 h-4" />
-                  {isGenerating ? 'Building Universe & Cast...' : 'Create Story & Deduce Cast'}
+                  {startSource === 'chapter' && !deduceFromChapter ? (
+                    <BookOpen className="w-4 h-4" />
+                  ) : (
+                    <Sparkles className="w-4 h-4" />
+                  )}
+                  {isGenerating
+                    ? startSource === 'chapter'
+                      ? 'Analyzing Chapter & Cast...'
+                      : 'Building Universe & Cast...'
+                    : startSource === 'chapter'
+                      ? deduceFromChapter
+                        ? 'Start with Chapter & Deduce Cast'
+                        : 'Start Story with Initial Chapter'
+                      : 'Create Story & Deduce Cast'}
                 </button>
               </div>
             </form>

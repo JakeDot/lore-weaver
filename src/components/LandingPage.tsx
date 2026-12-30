@@ -793,7 +793,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                             Chapters:{' '}
                             {story.chapters.length > 0 ? story.chapters.length : 1}
                           </span>
-                          <span>Scenes: {story.turns.length}</span>
+                          <span>Turns: {story.turns.length}</span>
                           <span className="inline-flex items-center gap-1 text-[#111827] dark:text-[#F1F5F9]">
                             <MessageSquare className="w-3.5 h-3.5 text-[#6B7280] dark:text-[#94A3B8]" />
                             Comments: {story.commentCount}
@@ -814,6 +814,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                             />
                             Kudos: {story.kudosCount}
                           </span>
+                          {(story.megaKudosCount ?? 0) > 0 && (
+                            <span className="inline-flex items-center gap-1 text-[#B45309] dark:text-[#FBBF24] font-medium">
+                              <span aria-hidden="true">⚡</span>
+                              Mega: {story.megaKudosCount}
+                            </span>
+                          )}
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 font-sans">

@@ -21,6 +21,7 @@ function mintTestSessionToken(opts: {
       uid: opts.uid,
       email: opts.email ?? `${opts.uid}@example.com`,
       displayName: opts.name ?? 'Test Author',
+      role: 'user',
       emailVerified: true,
     },
     expired: (opts.expOffsetSec ?? 3600) < 0,

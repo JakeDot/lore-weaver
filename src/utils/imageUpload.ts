@@ -1,8 +1,22 @@
+import { postJson } from './api';
+import { getSessionToken } from './sessionToken';
+
 export interface ProcessedIllustration {
   dataUrl: string;
   width: number;
   height: number;
   approxKb: number;
+}
+
+export interface GridFsMediaResponse {
+  id: string;
+  url: string;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  sha256: string;
+  kind: 'illustration' | 'cover' | 'upload';
+  createdAtMs: number;
 }
 
 const MAX_INPUT_BYTES = 20 * 1024 * 1024;
@@ -63,5 +77,27 @@ export async function processUploadedIllustration(
     };
   } finally {
     URL.revokeObjectURL(objectUrl);
+  }
+}
+
+export async function uploadIllustrationToGridFs(input: {
+  dataUrl: string;
+  filename: string;
+  storyId?: string;
+  kind?: 'illustration' | 'cover' | 'upload';
+}): Promise<GridFsMediaResponse | null> {
+  if (!getSessionToken()) {
+    return null;
+  }
+  try {
+    const res = await postJson<{ media: GridFsMediaResponse }>('/api/media', {
+      dataUrl: input.dataUrl,
+      filename: input.filename,
+      storyId: input.storyId,
+      kind: input.kind ?? 'illustration',
+    });
+    return res.media ?? null;
+  } catch {
+    return null;
   }
 }

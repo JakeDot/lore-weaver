@@ -73,6 +73,21 @@ export function stripTurnsForCloud(turns: StoryTurn[]): StoryTurn[] {
     } else {
       cleaned.illustration = safeIll;
     }
+    if (Array.isArray(cleaned.versions) && cleaned.versions.length > 25) {
+      const kept = [cleaned.versions[0], ...cleaned.versions.slice(-24)];
+      if (
+        cleaned.activeVersionId &&
+        !kept.some((v) => v.id === cleaned.activeVersionId)
+      ) {
+        const activeEntry = cleaned.versions.find(
+          (v) => v.id === cleaned.activeVersionId,
+        );
+        if (activeEntry) {
+          kept.splice(1, 1, activeEntry);
+        }
+      }
+      cleaned.versions = kept;
+    }
     return stripUndefinedDeep(cleaned);
   });
 }

@@ -17,6 +17,7 @@ import { useAvailableModels } from '../hooks/useAvailableModels';
 import { useModalScrollLock } from '../hooks/useModalScrollLock';
 import { ModelConfig } from '../types/story';
 import { AuthCredentialsForm } from './AuthCredentialsForm';
+import { AdminConsolePanel } from './AdminConsolePanel';
 
 interface AccountSettingsModalProps {
   isOpen: boolean;
@@ -26,6 +27,7 @@ interface AccountSettingsModalProps {
   modelConfig: ModelConfig;
   onChangeModelConfig: (next: ModelConfig) => void;
   onOpenStudioSettings?: () => void;
+  onAdminStoryChanged?: () => void;
 }
 
 export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
@@ -36,10 +38,12 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   modelConfig,
   onChangeModelConfig,
   onOpenStudioSettings,
+  onAdminStoryChanged,
 }) => {
   const {
     databaseConfigured,
     user,
+    isAdmin,
     authError,
     userSettings,
     syncError,
@@ -158,7 +162,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSaveProfile} className="p-6 space-y-6 overflow-y-auto overscroll-contain flex-1 min-h-0">
+        <div className="p-6 space-y-6 overflow-y-auto overscroll-contain flex-1 min-h-0">
           {(authError || syncError) && (
             <div
               role="alert"
@@ -188,7 +192,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
           )}
 
           {/* Custom Freely Chooseable Account Username */}
-          <section className="space-y-2">
+          <form id="account-profile-form" onSubmit={handleSaveProfile} className="space-y-2">
             <label
               htmlFor="account-username-input"
               className="flex items-center gap-1.5 text-sm font-semibold text-[#111827] dark:text-[#F1F5F9]"
@@ -208,7 +212,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
             <p className="text-xs text-[#6B7280] dark:text-[#94A3B8]">
               Displayed publicly on stories you index, comments, and non-anonymous kudos. Max 40 characters.
             </p>
-          </section>
+          </form>
 
           {/* Authentication Card */}
           {!user ? (
@@ -251,7 +255,9 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                     <p className="text-sm font-semibold text-[#111827] dark:text-[#F1F5F9] truncate">
                       {user.displayName || 'Authenticated Author'}
                     </p>
-                    <p className="text-xs text-[#6B7280] dark:text-[#94A3B8] truncate">{user.email}</p>
+                    <p className="text-xs text-[#6B7280] dark:text-[#94A3B8] truncate">
+                      {user.email} · {isAdmin ? 'Administrator' : 'Member'}
+                    </p>
                   </div>
                 </div>
                 <button
@@ -337,6 +343,10 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                   </div>
                 )}
               </section>
+
+              {isAdmin && (
+                <AdminConsolePanel onStoryChanged={onAdminStoryChanged} />
+              )}
             </>
           )}
 
@@ -368,13 +378,14 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
             </button>
             <button
               type="submit"
+              form="account-profile-form"
               disabled={isSaving || (user ? restrictModels && selectedAllowed.length === 0 : false)}
               className="px-5 py-2 text-sm font-medium text-white bg-[#1D4ED8] dark:bg-[#2563EB] hover:bg-[#1E40AF] dark:hover:bg-[#1D4ED8] disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
             >
               {isSaving ? 'Saving...' : 'Save Account'}
             </button>
           </div>
-        </form>
+        </div>
       </div>
     </div>
   );

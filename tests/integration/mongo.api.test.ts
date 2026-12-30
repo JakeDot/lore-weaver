@@ -1,23 +1,40 @@
 // @vitest-environment node
+import crypto from 'crypto';
 import http from 'http';
 import { AddressInfo } from 'net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApiApp } from '../../server/apiApp';
 import {
   generateSessionToken,
+  getEmailLookupVariants,
   hashPassword,
   hashSessionToken,
+  isAdmin,
   makeAuthError,
+  normalizeEmail,
   verifyPassword,
 } from '../../server/auth';
 import type { DataStore, StoredUserSettings } from '../../server/mongoStore';
 import type {
+  AdminStorySummary,
+  AdminUserSummary,
+  CommentModerationStatus,
   PublicStoryWork,
   StoryComment,
+  StoryMember,
   StoryProject,
+  StoryRole,
+  UserRole,
 } from '../../src/types/story';
+import {
+  isValidReactionKey,
+  type StoryReactionKey,
+  type StoryReactionSummary,
+} from '../../src/utils/reactions';
 
-function createMemoryDataStore(): DataStore {
+function createMemoryDataStore(): DataStore & {
+  seedAdmin: (email: string, password: string) => Promise<{ uid: string; email: string }>;
+} {
   const users = new Map<
     string,
     {
@@ -25,7 +42,9 @@ function createMemoryDataStore(): DataStore {
       email: string;
       displayName: string;
       username?: string;
+      role: UserRole;
       passwordHash: string;
+      createdAtMs: number;
       settings: StoredUserSettings;
     }
   >();
@@ -35,6 +54,55 @@ function createMemoryDataStore(): DataStore {
   const publicStories = new Map<string, PublicStoryWork>();
   const comments = new Map<string, StoryComment[]>();
   const kudos = new Set<string>();
+  const reactions = new Map<string, Set<string>>(); // `${publicId}:${reactionKey}` -> Set<actorId>
+
+  const sanitizePublicMembers = (members?: StoryMember[]): StoryMember[] =>
+    (members ?? []).map((m) => ({
+      uid: m.uid,
+      displayName: m.displayName,
+      role: m.role,
+      addedAtMs: m.addedAtMs,
+    }));
+
+  const sanitizePublicWork = (work: PublicStoryWork): PublicStoryWork => ({
+    ...work,
+    storyMembers: sanitizePublicMembers(work.storyMembers),
+  });
+
+  const getMemberRole = (story: PublicStoryWork | undefined, uid?: string | null): StoryRole | null => {
+    if (!story || !uid) return null;
+    return story.storyMembers?.find((m) => m.uid === uid)?.role ?? null;
+  };
+
+  const canManageSettings = (story: PublicStoryWork, uid: string, role: UserRole) =>
+    role === 'admin' || story.ownerUid === uid || getMemberRole(story, uid) === 'author';
+
+  const canModerate = (story: PublicStoryWork, uid: string, role: UserRole) =>
+    canManageSettings(story, uid, role) || getMemberRole(story, uid) === 'moderator';
+
+  const recalcCommentCount = (story: PublicStoryWork) => {
+    const list = comments.get(story.id) ?? [];
+    story.commentCount = list.filter(
+      (c) => c.moderationStatus !== 'pending' && c.moderationStatus !== 'rejected',
+    ).length;
+  };
+
+  const buildReactionSummary = (publicId: string, actorId: string | null): StoryReactionSummary => {
+    const counts: Partial<Record<StoryReactionKey, number>> = {};
+    const myReactions: StoryReactionKey[] = [];
+    for (const [k, actors] of reactions.entries()) {
+      if (!k.startsWith(`${publicId}:`)) continue;
+      const reactionKey = k.slice(publicId.length + 1);
+      if (!isValidReactionKey(reactionKey)) continue;
+      if (actors.size > 0) counts[reactionKey] = actors.size;
+      if (actorId && actors.has(actorId)) myReactions.push(reactionKey);
+    }
+    return {
+      counts,
+      myReactions,
+      megaKudosCount: counts.mega_kudos ?? 0,
+    };
+  };
 
   const notImpl = async () => {
     throw new Error('Not implemented in memory test store');
@@ -42,9 +110,37 @@ function createMemoryDataStore(): DataStore {
 
   return {
     isConfigured: () => true,
+    async seedAdmin(email, password) {
+      const normalized = normalizeEmail(email);
+      const uid = `u-admin-${users.size + 1}`;
+      const settings: StoredUserSettings = {
+        uid,
+        email: normalized,
+        displayName: 'Admin',
+        username: 'Admin',
+        role: 'admin',
+        preferredModel: 'gemini-4-hydrogen',
+        thinkingLevel: 'HIGH',
+        preferredVoice: 'Charon',
+        autoPlayNarration: false,
+        allowedModels: [],
+      };
+      users.set(uid, {
+        uid,
+        email: normalized,
+        displayName: 'Admin',
+        username: 'Admin',
+        role: 'admin',
+        passwordHash: hashPassword(password),
+        createdAtMs: Date.now(),
+        settings,
+      });
+      usersByEmail.set(normalized, uid);
+      return { uid, email: normalized };
+    },
     async registerUser({ email, password, displayName, username }) {
-      const normalized = email.trim().toLowerCase();
-      if (usersByEmail.has(normalized)) {
+      const normalized = normalizeEmail(email);
+      if (getEmailLookupVariants(normalized).some((v) => usersByEmail.has(v))) {
         throw makeAuthError('An account with this email already exists.', 409, 'email_exists');
       }
       const uid = `u-${users.size + 1}`;
@@ -54,6 +150,7 @@ function createMemoryDataStore(): DataStore {
         email: normalized,
         displayName: chosenName,
         username: username?.trim() || undefined,
+        role: 'user',
         preferredModel: 'gemini-4-hydrogen',
         thinkingLevel: 'HIGH',
         preferredVoice: 'Charon',
@@ -65,7 +162,9 @@ function createMemoryDataStore(): DataStore {
         email: normalized,
         displayName: chosenName,
         username: settings.username,
+        role: 'user',
         passwordHash: hashPassword(password),
+        createdAtMs: Date.now(),
         settings,
       });
       usersByEmail.set(normalized, uid);
@@ -73,13 +172,21 @@ function createMemoryDataStore(): DataStore {
       sessions.set(hashSessionToken(token), uid);
       return {
         token,
-        user: { uid, email: normalized, displayName: chosenName, username: settings.username, emailVerified: true },
+        user: {
+          uid,
+          email: normalized,
+          displayName: chosenName,
+          username: settings.username,
+          role: 'user',
+          emailVerified: true,
+        },
         settings,
       };
     },
     async loginUser({ email, password }) {
-      const normalized = email.trim().toLowerCase();
-      const uid = usersByEmail.get(normalized);
+      const normalized = normalizeEmail(email);
+      const matchedKey = getEmailLookupVariants(normalized).find((v) => usersByEmail.has(v));
+      const uid = matchedKey ? usersByEmail.get(matchedKey) : undefined;
       const record = uid ? users.get(uid) : undefined;
       if (!record || !verifyPassword(password, record.passwordHash)) {
         throw makeAuthError('Invalid email or password.', 401, 'invalid_credentials');
@@ -93,6 +200,7 @@ function createMemoryDataStore(): DataStore {
           email: record.email,
           displayName: record.displayName,
           username: record.username,
+          role: record.role,
           emailVerified: true,
         },
         settings: record.settings,
@@ -112,6 +220,7 @@ function createMemoryDataStore(): DataStore {
         email: record.email,
         displayName: record.displayName,
         username: record.username,
+        role: record.role,
         emailVerified: true,
       };
     },
@@ -124,6 +233,7 @@ function createMemoryDataStore(): DataStore {
           email: record.email,
           displayName: record.displayName,
           username: record.username,
+          role: record.role,
           emailVerified: true,
         },
         settings: record.settings,
@@ -132,7 +242,7 @@ function createMemoryDataStore(): DataStore {
     async updateUserSettings(uid, patch) {
       const record = users.get(uid);
       if (!record) throw makeAuthError('Not found', 404, 'not_found');
-      record.settings = { ...record.settings, ...patch };
+      record.settings = { ...record.settings, ...patch, role: record.role };
       if (patch.username !== undefined) record.username = patch.username;
       return record.settings;
     },
@@ -163,14 +273,17 @@ function createMemoryDataStore(): DataStore {
     deleteCollaboration: async () => false,
     verifyCollabRoomMembership: async () => null,
     async listPublicStories() {
-      return Array.from(publicStories.values()).filter((s) => !s.isPrivate);
+      return Array.from(publicStories.values())
+        .filter((s) => !s.isPrivate)
+        .map(sanitizePublicWork);
     },
     async getPublicStory(publicId) {
-      return publicStories.get(publicId) ?? null;
+      const found = publicStories.get(publicId);
+      return found ? sanitizePublicWork(found) : null;
     },
     async syncPublicStory(user, publicId, story) {
       const existing = publicStories.get(publicId);
-      if (existing && existing.ownerUid !== user.uid) {
+      if (existing && existing.ownerUid !== user.uid && !isAdmin(user)) {
         throw makeAuthError('Forbidden.', 403, 'forbidden');
       }
       if (!story) {
@@ -180,27 +293,210 @@ function createMemoryDataStore(): DataStore {
       const saved: PublicStoryWork = {
         ...story,
         id: publicId,
-        ownerUid: user.uid,
-        authorName: user.username || user.displayName,
+        ownerUid: existing ? existing.ownerUid : user.uid,
+        authorName: existing ? existing.authorName : user.username || user.displayName,
         kudosCount: existing?.kudosCount ?? 0,
+        megaKudosCount: existing?.megaKudosCount ?? 0,
+        reactionCounts: existing?.reactionCounts ?? {},
         commentCount: existing?.commentCount ?? 0,
+        commentModerationEnabled: existing?.commentModerationEnabled ?? false,
+        storyMembers: existing?.storyMembers ?? [],
         createdAtMs: existing?.createdAtMs ?? Date.now(),
         updatedAtMs: Date.now(),
       };
       publicStories.set(publicId, saved);
-      return saved;
+      return sanitizePublicWork(saved);
     },
-    async listStoryComments(publicId) {
-      return comments.get(publicId) ?? [];
+    async deletePublicStory(user, publicId) {
+      const existing = publicStories.get(publicId);
+      if (!existing) return false;
+      if (existing.ownerUid !== user.uid && !isAdmin(user)) {
+        throw makeAuthError('Forbidden.', 403, 'forbidden');
+      }
+      publicStories.delete(publicId);
+      comments.delete(publicId);
+      for (const k of Array.from(reactions.keys())) {
+        if (k.startsWith(`${publicId}:`)) reactions.delete(k);
+      }
+      return true;
+    },
+    async updatePublicStorySettings(user, publicId, patch) {
+      const existing = publicStories.get(publicId);
+      if (!existing) return null;
+      if (!canManageSettings(existing, user.uid, user.role)) {
+        throw makeAuthError('Forbidden.', 403, 'forbidden');
+      }
+      if (typeof patch.commentModerationEnabled === 'boolean') {
+        existing.commentModerationEnabled = patch.commentModerationEnabled;
+      }
+      existing.updatedAtMs = Date.now();
+      return sanitizePublicWork(existing);
+    },
+    async listStoryMembers(user, publicId) {
+      const existing = publicStories.get(publicId);
+      if (!existing) return null;
+      const members = existing.storyMembers ?? [];
+      return canManageSettings(existing, user.uid, user.role)
+        ? members
+        : sanitizePublicMembers(members);
+    },
+    async upsertStoryMemberByEmail(actor, publicId, email, role) {
+      const existing = publicStories.get(publicId);
+      if (!existing) return null;
+      const isPrimaryOwnerOrAdmin = isAdmin(actor) || existing.ownerUid === actor.uid;
+      if (!canManageSettings(existing, actor.uid, actor.role)) {
+        throw makeAuthError('Forbidden.', 403, 'forbidden');
+      }
+      if (role === 'author' && !isPrimaryOwnerOrAdmin) {
+        throw makeAuthError('Only owner or admin can assign author.', 403, 'forbidden');
+      }
+      const targetUid = usersByEmail.get(email.trim().toLowerCase());
+      const target = targetUid ? users.get(targetUid) : undefined;
+      if (!target) {
+        throw makeAuthError('User not found.', 404, 'user_not_found');
+      }
+      const next: StoryMember[] = (existing.storyMembers ?? []).filter(
+        (m) => m.uid !== target.uid,
+      );
+      next.push({
+        uid: target.uid,
+        displayName: target.username || target.displayName,
+        email: target.email,
+        role,
+        addedAtMs: Date.now(),
+      });
+      existing.storyMembers = next;
+      return next;
+    },
+    async removeStoryMember(actor, publicId, targetUid) {
+      const existing = publicStories.get(publicId);
+      if (!existing) return null;
+      const isPrimaryOwnerOrAdmin = isAdmin(actor) || existing.ownerUid === actor.uid;
+      if (!canManageSettings(existing, actor.uid, actor.role)) {
+        throw makeAuthError('Forbidden.', 403, 'forbidden');
+      }
+      const target = (existing.storyMembers ?? []).find((m) => m.uid === targetUid);
+      if (target?.role === 'author' && !isPrimaryOwnerOrAdmin) {
+        throw makeAuthError('Only owner or admin can remove author.', 403, 'forbidden');
+      }
+      const next = (existing.storyMembers ?? []).filter((m) => m.uid !== targetUid);
+      existing.storyMembers = next;
+      return next;
+    },
+    async listAllUsers(): Promise<AdminUserSummary[]> {
+      return Array.from(users.values()).map((u) => ({
+        uid: u.uid,
+        email: u.email,
+        displayName: u.displayName,
+        username: u.username,
+        role: u.role,
+        createdAtMs: u.createdAtMs,
+        storyCount: stories.get(u.uid)?.size ?? 0,
+      }));
+    },
+    async updateUserRole(actor, targetUid, nextRole): Promise<AdminUserSummary> {
+      if (!isAdmin(actor)) throw makeAuthError('Forbidden', 403, 'forbidden');
+      const target = users.get(targetUid);
+      if (!target) throw makeAuthError('Not found', 404, 'not_found');
+      if (target.role === 'admin' && nextRole !== 'admin') {
+        if (targetUid === actor.uid) {
+          throw makeAuthError('Cannot demote self', 400, 'cannot_demote_self');
+        }
+        const count = Array.from(users.values()).filter((u) => u.role === 'admin').length;
+        if (count <= 1) {
+          throw makeAuthError('Last admin', 400, 'last_admin');
+        }
+      }
+      target.role = nextRole;
+      target.settings.role = nextRole;
+      return {
+        uid: target.uid,
+        email: target.email,
+        displayName: target.displayName,
+        username: target.username,
+        role: target.role,
+        createdAtMs: target.createdAtMs,
+        storyCount: stories.get(target.uid)?.size ?? 0,
+      };
+    },
+    async listAllStories(): Promise<AdminStorySummary[]> {
+      const out: AdminStorySummary[] = [];
+      for (const [ownerUid, bucket] of stories.entries()) {
+        const owner = users.get(ownerUid);
+        for (const s of bucket.values()) {
+          out.push({
+            ownerUid,
+            ownerEmail: owner?.email ?? 'unknown',
+            ownerDisplayName: owner?.username || owner?.displayName || 'Unknown',
+            storyId: s.id,
+            publicStoryId: s.publicStoryId,
+            title: s.title,
+            universe: s.universe,
+            isPrivate: s.isPrivate === true,
+            turnCount: s.turns.length,
+            chapterCount: s.chapters?.length ?? 0,
+            updatedAt: s.updatedAt,
+          });
+        }
+      }
+      return out;
+    },
+    async getAnyStory(ownerUid, storyId) {
+      const found = stories.get(ownerUid)?.get(storyId);
+      return found ? { ownerUid, story: found } : null;
+    },
+    async upsertAnyStory(ownerUid, story) {
+      let bucket = stories.get(ownerUid);
+      if (!bucket) {
+        bucket = new Map();
+        stories.set(ownerUid, bucket);
+      }
+      bucket.set(story.id, story);
+      return story;
+    },
+    async deleteAnyStory(ownerUid, storyId) {
+      const existing = stories.get(ownerUid)?.get(storyId);
+      const removed = stories.get(ownerUid)?.delete(storyId) ?? false;
+      if (existing?.publicStoryId) {
+        publicStories.delete(existing.publicStoryId);
+      }
+      return removed;
+    },
+    async listStoryComments(publicId, viewer) {
+      const list = comments.get(publicId) ?? [];
+      const story = publicStories.get(publicId);
+      if (viewer && story && canModerate(story, viewer.uid, viewer.role)) {
+        return list;
+      }
+      return list.filter(
+        (c) =>
+          (c.moderationStatus !== 'pending' && c.moderationStatus !== 'rejected') ||
+          (viewer && c.authorUid === viewer.uid && c.moderationStatus === 'pending'),
+      );
     },
     async addStoryComment(user, publicId, payload) {
       const story = publicStories.get(publicId);
       if (!story) return null;
+      const memberRole = getMemberRole(story, user.uid);
+      const authorStoryRole: StoryComment['authorStoryRole'] = isAdmin(user)
+        ? 'admin'
+        : story.ownerUid === user.uid || memberRole === 'author'
+          ? 'author'
+          : memberRole === 'moderator'
+            ? 'moderator'
+            : memberRole === 'subscriber'
+              ? 'subscriber'
+              : undefined;
+      const privileged = isAdmin(user) || canModerate(story, user.uid, user.role);
+      const moderationStatus: CommentModerationStatus =
+        story.commentModerationEnabled && !privileged ? 'pending' : 'approved';
       const comment: StoryComment = {
         id: `c-${(comments.get(publicId)?.length ?? 0) + 1}`,
         storyId: publicId,
         authorUid: user.uid,
         authorName: user.username || user.displayName,
+        authorStoryRole,
+        moderationStatus,
         body: payload.body,
         storyIsPrivate: story.isPrivate,
         createdAtMs: Date.now(),
@@ -209,20 +505,40 @@ function createMemoryDataStore(): DataStore {
       const list = comments.get(publicId) ?? [];
       list.push(comment);
       comments.set(publicId, list);
-      story.commentCount = list.length;
+      recalcCommentCount(story);
       return comment;
+    },
+    async moderateStoryComment(actor, publicId, commentId, status) {
+      const story = publicStories.get(publicId);
+      if (!story) return null;
+      if (!canModerate(story, actor.uid, actor.role)) {
+        throw makeAuthError('Forbidden.', 403, 'forbidden');
+      }
+      const list = comments.get(publicId) ?? [];
+      const target = list.find((c) => c.id === commentId);
+      if (!target) return null;
+      target.moderationStatus = status;
+      target.moderatedByUid = actor.uid;
+      target.moderatedByName = actor.username || actor.displayName;
+      target.moderatedAtMs = Date.now();
+      target.updatedAtMs = Date.now();
+      recalcCommentCount(story);
+      return target;
     },
     async deleteStoryComment(user, publicId, commentId) {
       const list = comments.get(publicId) ?? [];
       const target = list.find((c) => c.id === commentId);
       if (!target) return false;
-      if (target.authorUid !== user.uid) {
+      const story = publicStories.get(publicId);
+      if (
+        target.authorUid !== user.uid &&
+        !(story && canModerate(story, user.uid, user.role))
+      ) {
         throw makeAuthError('Forbidden.', 403, 'forbidden');
       }
       const next = list.filter((c) => c.id !== commentId);
       comments.set(publicId, next);
-      const story = publicStories.get(publicId);
-      if (story) story.commentCount = next.length;
+      if (story) recalcCommentCount(story);
       return true;
     },
     async hasGivenKudo(publicId, kudoId) {
@@ -238,22 +554,53 @@ function createMemoryDataStore(): DataStore {
       }
       return story.kudosCount;
     },
+    async getStoryReactions(publicId, actorId) {
+      if (!publicStories.has(publicId)) return null;
+      return buildReactionSummary(publicId, actorId);
+    },
+    async toggleStoryReaction(publicId, reactionKey, actorId) {
+      const story = publicStories.get(publicId);
+      if (!story) return null;
+      const key = `${publicId}:${reactionKey}`;
+      let bucket = reactions.get(key);
+      if (!bucket) {
+        bucket = new Set();
+        reactions.set(key, bucket);
+      }
+      if (bucket.has(actorId)) {
+        bucket.delete(actorId);
+      } else {
+        bucket.add(actorId);
+      }
+      const summary = buildReactionSummary(publicId, actorId);
+      story.reactionCounts = summary.counts;
+      story.megaKudosCount = summary.megaKudosCount;
+      return summary;
+    },
     listCollections: async () => [],
     upsertCollection: notImpl,
     deleteCollection: async () => {},
     listSubscriptions: async () => [],
     upsertSubscription: notImpl,
     deleteSubscription: async () => {},
+    uploadMedia: notImpl,
+    getMedia: async () => null,
+    listMediaForUser: async () => [],
+    deleteMedia: async () => false,
     close: async () => {},
   };
 }
 
-describe('server MongoDB API routes and password hashing', () => {
+describe('server MongoDB API routes, password hashing, and RBAC', () => {
   let server: http.Server;
   let baseUrl = '';
+  let adminEmail = 'admin-test@folio-and-canon.local';
+  let adminPassword = '';
 
   beforeAll(async () => {
+    adminPassword = crypto.randomBytes(16).toString('base64url');
     const store = createMemoryDataStore();
+    await store.seedAdmin(adminEmail, adminPassword);
     const app = createApiApp({ store });
     server = http.createServer(app);
     await new Promise<void>((resolve) => {
@@ -285,9 +632,13 @@ describe('server MongoDB API routes and password hashing', () => {
 
     const storiesUnauth = await fetch(`${baseUrl}/api/stories`);
     expect(storiesUnauth.status).toBe(401);
+
+    const adminUnauth = await fetch(`${baseUrl}/api/admin/stories`);
+    expect(adminUnauth.status).toBe(401);
   });
 
   it('supports register, login, story CRUD, public story publishing, comments, kudos, and cross-user isolation', async () => {
+    // Registration must ignore any attempted role escalation
     const regA = await fetch(`${baseUrl}/api/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -295,16 +646,34 @@ describe('server MongoDB API routes and password hashing', () => {
         email: 'alice@example.com',
         password: 'strong-password-1',
         username: 'AliceVance',
+        role: 'admin',
       }),
     });
     expect(regA.status).toBe(201);
-    const regAData = (await regA.json()) as { token: string; user: { uid: string } };
+    const regAData = (await regA.json()) as {
+      token: string;
+      user: { uid: string; role: string };
+    };
     expect(regAData.token).toBeTruthy();
+    expect(regAData.user.role).toBe('user');
 
     const authA = {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${regAData.token}`,
     };
+
+    // Regular user cannot self-promote via settings or access admin routes
+    const selfPromote = await fetch(`${baseUrl}/api/auth/settings`, {
+      method: 'PATCH',
+      headers: authA,
+      body: JSON.stringify({ role: 'admin', username: 'AliceVance' }),
+    });
+    expect(selfPromote.status).toBe(200);
+    const selfPromoteData = (await selfPromote.json()) as { settings: { role: string } };
+    expect(selfPromoteData.settings.role).toBe('user');
+
+    expect((await fetch(`${baseUrl}/api/admin/users`, { headers: authA })).status).toBe(403);
+    expect((await fetch(`${baseUrl}/api/admin/stories`, { headers: authA })).status).toBe(403);
 
     // Upsert private story
     const saveStoryRes = await fetch(`${baseUrl}/api/stories/story-1`, {
@@ -319,6 +688,7 @@ describe('server MongoDB API routes and password hashing', () => {
           tone: 'Mystery',
           premise: 'A lantern goes dark.',
           protagonistId: 'c-1',
+          publicStoryId: 'pub-story-1',
           turns: [{ id: 't-1', turnNumber: 1, prose: ['Fog settled.'] }],
           characters: [],
           crossIndex: [],
@@ -360,24 +730,36 @@ describe('server MongoDB API routes and password hashing', () => {
       }),
     });
     expect(regB.status).toBe(201);
-    const regBData = (await regB.json()) as { token: string };
+    const regBData = (await regB.json()) as { token: string; user: { uid: string } };
     const authB = {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${regBData.token}`,
     };
 
-    // Bob cannot see Alice's private stories or overwrite Alice's public listing
+    // Bob cannot see Alice's private stories or overwrite/delete Alice's public listing
     const bobStories = (await (await fetch(`${baseUrl}/api/stories`, { headers: authB })).json()) as {
       stories: StoryProject[];
     };
     expect(bobStories.stories).toEqual([]);
 
-    const hijackRes = await fetch(`${baseUrl}/api/public-stories/pub-story-1`, {
-      method: 'PUT',
-      headers: authB,
-      body: JSON.stringify({ story: null }),
-    });
-    expect(hijackRes.status).toBe(403);
+    expect(
+      (
+        await fetch(`${baseUrl}/api/public-stories/pub-story-1`, {
+          method: 'PUT',
+          headers: authB,
+          body: JSON.stringify({ story: null }),
+        })
+      ).status,
+    ).toBe(403);
+
+    expect(
+      (
+        await fetch(`${baseUrl}/api/public-stories/pub-story-1`, {
+          method: 'DELETE',
+          headers: authB,
+        })
+      ).status,
+    ).toBe(403);
 
     // Bob posts a comment and gives duplicate-safe kudos
     const commentRes = await fetch(`${baseUrl}/api/public-stories/pub-story-1/comments`, {
@@ -386,6 +768,7 @@ describe('server MongoDB API routes and password hashing', () => {
       body: JSON.stringify({ body: 'Great atmospheric opening!' }),
     });
     expect(commentRes.status).toBe(201);
+    const commentData = (await commentRes.json()) as { comment: StoryComment };
 
     const kudo1 = (await (
       await fetch(`${baseUrl}/api/public-stories/pub-story-1/kudos`, {
@@ -404,9 +787,370 @@ describe('server MongoDB API routes and password hashing', () => {
     expect(kudo1.kudosCount).toBe(1);
     expect(kudo2.kudosCount).toBe(1);
 
+    // Admin login must reject empty, whitespace-only, and wrong passwords
+    expect(
+      (
+        await fetch(`${baseUrl}/api/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: adminEmail, password: '' }),
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await fetch(`${baseUrl}/api/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: adminEmail, password: '        ' }),
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await fetch(`${baseUrl}/api/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: adminEmail, password: 'wrong-password' }),
+        })
+      ).status,
+    ).toBe(401);
+
+    // Admin signs in and exercises full RBAC rights
+    const adminLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: adminEmail, password: adminPassword }),
+    });
+    expect(adminLogin.status).toBe(200);
+    const adminData = (await adminLogin.json()) as {
+      token: string;
+      user: { uid: string; role: string };
+    };
+    expect(adminData.user.role).toBe('admin');
+
+    const authAdmin = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminData.token}`,
+    };
+
+    // Admin lists all stories including Alice's
+    const allStoriesRes = await fetch(`${baseUrl}/api/admin/stories`, { headers: authAdmin });
+    expect(allStoriesRes.status).toBe(200);
+    const allStories = (await allStoriesRes.json()) as { stories: AdminStorySummary[] };
+    expect(allStories.stories.some((s) => s.storyId === 'story-1' && s.ownerUid === regAData.user.uid)).toBe(true);
+
+    // Admin edits Alice's story
+    const editRes = await fetch(`${baseUrl}/api/admin/stories/${regAData.user.uid}/story-1`, {
+      method: 'PUT',
+      headers: authAdmin,
+      body: JSON.stringify({
+        story: {
+          id: 'story-1',
+          title: 'Clockwork Harbor (Edited by Admin)',
+          universe: 'Steampunk',
+          setting: 'Pier 9',
+          tone: 'Mystery',
+          premise: 'Updated premise.',
+          protagonistId: 'c-1',
+          publicStoryId: 'pub-story-1',
+          turns: [{ id: 't-1', turnNumber: 1, prose: ['Fog settled.'] }],
+          characters: [],
+          crossIndex: [],
+        },
+      }),
+    });
+    expect(editRes.status).toBe(200);
+    const edited = (await editRes.json()) as { story: StoryProject };
+    expect(edited.story.title).toBe('Clockwork Harbor (Edited by Admin)');
+
+    // Admin moderates Bob's comment
+    const modCommentRes = await fetch(
+      `${baseUrl}/api/public-stories/pub-story-1/comments/${commentData.comment.id}`,
+      { method: 'DELETE', headers: authAdmin },
+    );
+    expect(modCommentRes.status).toBe(200);
+
+    // Admin cannot demote themselves
+    const demoteSelf = await fetch(`${baseUrl}/api/admin/users/${adminData.user.uid}/role`, {
+      method: 'PATCH',
+      headers: authAdmin,
+      body: JSON.stringify({ role: 'user' }),
+    });
+    expect(demoteSelf.status).toBe(400);
+
+    // Admin promotes Bob and then revokes Bob's admin role
+    const promoteBob = await fetch(`${baseUrl}/api/admin/users/${regBData.user.uid}/role`, {
+      method: 'PATCH',
+      headers: authAdmin,
+      body: JSON.stringify({ role: 'admin' }),
+    });
+    expect(promoteBob.status).toBe(200);
+    expect(((await promoteBob.json()) as { user: { role: string } }).user.role).toBe('admin');
+
+    const demoteBob = await fetch(`${baseUrl}/api/admin/users/${regBData.user.uid}/role`, {
+      method: 'PATCH',
+      headers: authAdmin,
+      body: JSON.stringify({ role: 'user' }),
+    });
+    expect(demoteBob.status).toBe(200);
+    expect(((await demoteBob.json()) as { user: { role: string } }).user.role).toBe('user');
+
+    // Admin deletes Alice's story (including its linked public story)
+    const delStoryRes = await fetch(`${baseUrl}/api/admin/stories/${regAData.user.uid}/story-1`, {
+      method: 'DELETE',
+      headers: authAdmin,
+    });
+    expect(delStoryRes.status).toBe(200);
+    expect((await fetch(`${baseUrl}/api/public-stories/pub-story-1`)).status).toBe(404);
+
     // Logout revokes token
     await fetch(`${baseUrl}/api/auth/logout`, { method: 'POST', headers: authA });
     const meAfterLogout = await fetch(`${baseUrl}/api/auth/me`, { headers: authA });
     expect(meAfterLogout.status).toBe(401);
+  });
+
+  it('supports story-level roles, toggleable comment moderation, and Discord-style reactions & Mega-Kudos', async () => {
+    const ownerRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'owner@example.com', password: 'strong-password-1', username: 'StoryOwner' }),
+    });
+    const owner = (await ownerRes.json()) as { token: string; user: { uid: string } };
+    const authOwner = { 'Content-Type': 'application/json', Authorization: `Bearer ${owner.token}` };
+
+    const modRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'mod@example.com', password: 'strong-password-2', username: 'ModHelper' }),
+    });
+    const mod = (await modRes.json()) as { token: string; user: { uid: string } };
+    const authMod = { 'Content-Type': 'application/json', Authorization: `Bearer ${mod.token}` };
+
+    const subRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'sub@example.com', password: 'strong-password-3', username: 'LoyalReader' }),
+    });
+    const sub = (await subRes.json()) as { token: string; user: { uid: string } };
+    const authSub = { 'Content-Type': 'application/json', Authorization: `Bearer ${sub.token}` };
+
+    // Owner publishes a story
+    const pubRes = await fetch(`${baseUrl}/api/public-stories/pub-community-1`, {
+      method: 'PUT',
+      headers: authOwner,
+      body: JSON.stringify({
+        story: {
+          sourceStoryId: 's-comm-1',
+          title: 'Starlight Archive',
+          universe: 'Sci-Fi',
+          setting: 'Orbital Library',
+          tone: 'Wonder',
+          premise: 'A vault of dreams awakens.',
+          isPrivate: false,
+          tags: { rating: 'General', warnings: [], fandoms: [], relationships: [], characters: [], freeformTags: [], completionStatus: 'WIP' },
+          turns: [{ id: 't-1', turnNumber: 1, prose: ['Stars hummed outside the glass.'] }],
+          chapters: [],
+          characters: [],
+          wordCount: 5,
+        },
+      }),
+    });
+    expect(pubRes.status).toBe(200);
+
+    // Non-owner cannot assign roles or toggle moderation
+    expect(
+      (await fetch(`${baseUrl}/api/public-stories/pub-community-1/members`, {
+        method: 'POST',
+        headers: authSub,
+        body: JSON.stringify({ email: 'mod@example.com', role: 'moderator' }),
+      })).status,
+    ).toBe(403);
+    expect(
+      (await fetch(`${baseUrl}/api/public-stories/pub-community-1/settings`, {
+        method: 'PATCH',
+        headers: authSub,
+        body: JSON.stringify({ commentModerationEnabled: true }),
+      })).status,
+    ).toBe(403);
+
+    // Owner assigns moderator and subscriber
+    expect(
+      (await fetch(`${baseUrl}/api/public-stories/pub-community-1/members`, {
+        method: 'POST',
+        headers: authOwner,
+        body: JSON.stringify({ email: 'mod@example.com', role: 'moderator' }),
+      })).status,
+    ).toBe(200);
+    expect(
+      (await fetch(`${baseUrl}/api/public-stories/pub-community-1/members`, {
+        method: 'POST',
+        headers: authOwner,
+        body: JSON.stringify({ email: 'sub@example.com', role: 'subscriber' }),
+      })).status,
+    ).toBe(200);
+
+    // Public read strips member emails
+    const publicStory = (await (await fetch(`${baseUrl}/api/public-stories/pub-community-1`)).json()) as {
+      story: PublicStoryWork;
+    };
+    expect(publicStory.story.storyMembers?.every((m) => m.email === undefined)).toBe(true);
+
+    // Owner enables comment moderation
+    const modToggle = await fetch(`${baseUrl}/api/public-stories/pub-community-1/settings`, {
+      method: 'PATCH',
+      headers: authOwner,
+      body: JSON.stringify({ commentModerationEnabled: true }),
+    });
+    expect(modToggle.status).toBe(200);
+    expect(((await modToggle.json()) as { story: PublicStoryWork }).story.commentModerationEnabled).toBe(true);
+
+    // Subscriber posts a comment -> enters pending queue with subscriber badge
+    const subCmtRes = await fetch(`${baseUrl}/api/public-stories/pub-community-1/comments`, {
+      method: 'POST',
+      headers: authSub,
+      body: JSON.stringify({ body: 'Loved the glass dome imagery!', authorStoryRole: 'admin' }),
+    });
+    expect(subCmtRes.status).toBe(201);
+    const subCmt = ((await subCmtRes.json()) as { comment: StoryComment }).comment;
+    expect(subCmt.moderationStatus).toBe('pending');
+    expect(subCmt.authorStoryRole).toBe('subscriber');
+
+    // Public unauthenticated reader does NOT see pending comment; commentCount remains 0
+    const publicCmts = ((await (await fetch(`${baseUrl}/api/public-stories/pub-community-1/comments`)).json()) as {
+      comments: StoryComment[];
+    }).comments;
+    expect(publicCmts).toHaveLength(0);
+    const afterPending = ((await (await fetch(`${baseUrl}/api/public-stories/pub-community-1`)).json()) as {
+      story: PublicStoryWork;
+    }).story;
+    expect(afterPending.commentCount).toBe(0);
+
+    // Author of comment and moderator both see pending comment
+    const subView = ((await (await fetch(`${baseUrl}/api/public-stories/pub-community-1/comments`, { headers: authSub })).json()) as {
+      comments: StoryComment[];
+    }).comments;
+    expect(subView).toHaveLength(1);
+    const modView = ((await (await fetch(`${baseUrl}/api/public-stories/pub-community-1/comments`, { headers: authMod })).json()) as {
+      comments: StoryComment[];
+    }).comments;
+    expect(modView).toHaveLength(1);
+
+    // Moderator approves comment -> becomes public and increments commentCount
+    const approveRes = await fetch(
+      `${baseUrl}/api/public-stories/pub-community-1/comments/${subCmt.id}/moderation`,
+      {
+        method: 'PATCH',
+        headers: authMod,
+        body: JSON.stringify({ status: 'approved' }),
+      },
+    );
+    expect(approveRes.status).toBe(200);
+    expect(((await approveRes.json()) as { comment: StoryComment }).comment.moderationStatus).toBe('approved');
+    const publicAfterApprove = ((await (await fetch(`${baseUrl}/api/public-stories/pub-community-1/comments`)).json()) as {
+      comments: StoryComment[];
+    }).comments;
+    expect(publicAfterApprove).toHaveLength(1);
+    const storyAfterApprove = ((await (await fetch(`${baseUrl}/api/public-stories/pub-community-1`)).json()) as {
+      story: PublicStoryWork;
+    }).story;
+    expect(storyAfterApprove.commentCount).toBe(1);
+
+    // Rejecting invalid reaction key returns 400
+    const badReact = await fetch(`${baseUrl}/api/public-stories/pub-community-1/reactions`, {
+      method: 'POST',
+      headers: authSub,
+      body: JSON.stringify({ reactionKey: 'nonexistent_key' }),
+    });
+    expect(badReact.status).toBe(400);
+
+    // Toggle Mega-Kudos & Spark reaction on and off
+    const megaOn = ((await (await fetch(`${baseUrl}/api/public-stories/pub-community-1/reactions`, {
+      method: 'POST',
+      headers: authSub,
+      body: JSON.stringify({ reactionKey: 'mega_kudos' }),
+    })).json()) as StoryReactionSummary);
+    expect(megaOn.megaKudosCount).toBe(1);
+    expect(megaOn.myReactions).toContain('mega_kudos');
+
+    const sparkOn = ((await (await fetch(`${baseUrl}/api/public-stories/pub-community-1/reactions`, {
+      method: 'POST',
+      headers: authMod,
+      body: JSON.stringify({ reactionKey: 'spark' }),
+    })).json()) as StoryReactionSummary);
+    expect(sparkOn.counts.spark).toBe(1);
+    expect(sparkOn.megaKudosCount).toBe(1);
+
+    // Anonymous caller passing subscriber's uid as anonToken cannot read or toggle subscriber's reaction
+    const spoofRead = ((await (
+      await fetch(`${baseUrl}/api/public-stories/pub-community-1/reactions?anonToken=${sub.user.uid}`)
+    ).json()) as StoryReactionSummary);
+    expect(spoofRead.myReactions).not.toContain('mega_kudos');
+    const spoofToggle = ((await (
+      await fetch(`${baseUrl}/api/public-stories/pub-community-1/reactions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reactionKey: 'mega_kudos', anonymous: true, anonToken: sub.user.uid }),
+      })
+    ).json()) as StoryReactionSummary);
+    expect(spoofToggle.megaKudosCount).toBe(2); // Separate anonymous reaction, did NOT remove subscriber's
+
+    // Clean up anonymous spoof reaction
+    await fetch(`${baseUrl}/api/public-stories/pub-community-1/reactions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reactionKey: 'mega_kudos', anonymous: true, anonToken: sub.user.uid }),
+    });
+
+    const megaOff = ((await (await fetch(`${baseUrl}/api/public-stories/pub-community-1/reactions`, {
+      method: 'POST',
+      headers: authSub,
+      body: JSON.stringify({ reactionKey: 'mega_kudos' }),
+    })).json()) as StoryReactionSummary);
+    expect(megaOff.megaKudosCount).toBe(0);
+    expect(megaOff.myReactions).not.toContain('mega_kudos');
+  });
+
+  it('normalizes punycode and Unicode IDN email addresses interchangeably for auth and ADMIN_EMAIL', async () => {
+    expect(normalizeEmail('J@Ã.AT')).toBe('j@xn--3ca.at');
+    expect(normalizeEmail('j@XN--3CA.AT')).toBe('j@xn--3ca.at');
+    expect(getEmailLookupVariants('j@xn--3ca.at')).toContain('j@ã.at');
+    expect(getEmailLookupVariants('j@ã.at')).toContain('j@xn--3ca.at');
+
+    // Register using Unicode IDN domain
+    const regIdn = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'IDN@bücher.de',
+        password: 'strong-idn-password',
+        username: 'IdnAuthor',
+      }),
+    });
+    expect(regIdn.status).toBe(201);
+    const regIdnData = (await regIdn.json()) as { user: { email: string } };
+    expect(regIdnData.user.email).toBe('idn@xn--bcher-kva.de');
+
+    // Sign in using punycode form
+    const loginPuny = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'idn@xn--bcher-kva.de',
+        password: 'strong-idn-password',
+      }),
+    });
+    expect(loginPuny.status).toBe(200);
+
+    // Duplicate registration using punycode form is blocked (409)
+    const dupPuny = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'idn@xn--bcher-kva.de',
+        password: 'strong-idn-password',
+      }),
+    });
+    expect(dupPuny.status).toBe(409);
   });
 });

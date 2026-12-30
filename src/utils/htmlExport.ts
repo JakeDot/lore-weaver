@@ -38,7 +38,7 @@ function renderTurnHtml(turn: StoryTurn, options: HtmlExportOptions, isMergedFlo
   if (!isMergedFlow) {
     parts.push(`
       <div class="scene-meta">
-        <span>Scene ${String(turn.turnNumber).padStart(2, '0')}</span>
+        <span>Turn ${String(turn.turnNumber).padStart(2, '0')}</span>
         <span>&middot;</span>
         <span>${escapeHtml(turn.sceneTitle)}</span>
         <span>&middot;</span>
@@ -49,8 +49,8 @@ function renderTurnHtml(turn: StoryTurn, options: HtmlExportOptions, isMergedFlo
     `);
   } else {
     parts.push(`
-      <div class="blurb-divider" aria-label="Scene ${turn.turnNumber}">
-        <span>Scene ${String(turn.turnNumber).padStart(2, '0')}: ${escapeHtml(turn.sceneTitle)} &middot; ${escapeHtml(turn.location)}</span>
+      <div class="blurb-divider" aria-label="Turn ${turn.turnNumber}">
+        <span>Turn ${String(turn.turnNumber).padStart(2, '0')}: ${escapeHtml(turn.sceneTitle)} &middot; ${escapeHtml(turn.location)}</span>
       </div>
     `);
   }
@@ -58,7 +58,7 @@ function renderTurnHtml(turn: StoryTurn, options: HtmlExportOptions, isMergedFlo
   if (options.includePrompts) {
     const promptText = turn.userAction
       ? escapeHtml(turn.userAction)
-      : 'Initial scene generated from Universe &amp; Premise prompt.';
+      : 'Initial turn generated from Universe &amp; Premise prompt.';
     const promptKind = turn.userAction ? 'User Prompt / Action' : 'Opening Prompt';
     parts.push(`
       <aside class="prompt-block">
@@ -79,7 +79,7 @@ function renderTurnHtml(turn: StoryTurn, options: HtmlExportOptions, isMergedFlo
   if (turn.illustration?.dataUrl) {
     const captionText = escapeHtml(
       turn.illustration.caption ||
-        `Scene ${String(turn.turnNumber).padStart(2, '0')}: ${turn.sceneTitle}`,
+        `Turn ${String(turn.turnNumber).padStart(2, '0')}: ${turn.sceneTitle}`,
     );
     parts.push(`
       <figure class="illustration-block">
@@ -90,7 +90,7 @@ function renderTurnHtml(turn: StoryTurn, options: HtmlExportOptions, isMergedFlo
   }
 
   if (turn.prefixNote?.trim()) {
-    parts.push(renderAuthorNoteHtml("Scene Beginning Author's Note", turn.prefixNote));
+    parts.push(renderAuthorNoteHtml("Turn Beginning Author's Note", turn.prefixNote));
   }
 
   parts.push(`<div class="prose-block">`);
@@ -100,7 +100,7 @@ function renderTurnHtml(turn: StoryTurn, options: HtmlExportOptions, isMergedFlo
   parts.push(`</div>`);
 
   if (turn.suffixNote?.trim()) {
-    parts.push(renderAuthorNoteHtml("Scene Ending Author's Note", turn.suffixNote));
+    parts.push(renderAuthorNoteHtml("Turn Ending Author's Note", turn.suffixNote));
   }
 
   if (options.includeChoices && turn.choices.length > 0) {
@@ -193,14 +193,14 @@ export function generateStoryHtml(project: StoryProject, options: HtmlExportOpti
 
   if (unassignedTurns.length > 0) {
     const sectionKicker = targetTurn
-      ? `Scene ${String(targetTurn.turnNumber).padStart(2, '0')}`
+      ? `Turn ${String(targetTurn.turnNumber).padStart(2, '0')}`
       : chapters.length > 0
-      ? 'Unmerged Story Blurbs'
+      ? 'Unmerged Story Turns'
       : 'Story Manuscript';
     const sectionTitle = targetTurn
       ? targetTurn.sceneTitle
       : chapters.length > 0
-      ? 'Standalone Scenes'
+      ? 'Standalone Turns'
       : project.title;
 
     sectionsHtml.push(`
@@ -261,7 +261,7 @@ export function generateStoryHtml(project: StoryProject, options: HtmlExportOpti
   }
 
   const docTitle = targetTurn
-    ? `${project.title} — Scene ${String(targetTurn.turnNumber).padStart(2, '0')}: ${targetTurn.sceneTitle}`
+    ? `${project.title} — Turn ${String(targetTurn.turnNumber).padStart(2, '0')}: ${targetTurn.sceneTitle}`
     : options.chapterId && targetChapters[0]
     ? `${project.title} — Chapter ${targetChapters[0].chapterNumber}: ${targetChapters[0].title}`
     : project.title;
@@ -571,7 +571,7 @@ export function downloadSceneHtml(project: StoryProject, turn: StoryTurn): strin
     turnId: turn.id,
   });
   const slug = slugifyTitle(project.title) || 'story';
-  const filename = `${slug}-scene-${String(turn.turnNumber).padStart(2, '0')}.html`;
+  const filename = `${slug}-turn-${String(turn.turnNumber).padStart(2, '0')}.html`;
   downloadHtmlFile(filename, html);
   return filename;
 }

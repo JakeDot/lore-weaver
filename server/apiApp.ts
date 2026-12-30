@@ -3,6 +3,8 @@ import express from 'express';
 import { extractBearerToken } from './auth.ts';
 import type { VerifiedUser } from './auth.ts';
 import { registerDatabaseRoutes } from './dbRoutes.ts';
+import { registerGitRoutes } from './git/gitHttpRoutes.ts';
+import { parseAndValidateImagePayload } from './mediaUtils.ts';
 import { getDefaultMongoStore } from './mongoStore.ts';
 import type { DataStore } from './mongoStore.ts';
 import { ConcurrencyLimiter, FixedWindowRateLimiter } from './rateLimit.ts';
@@ -13,6 +15,8 @@ import {
   deduceUniverseAndCast,
   enrichImportedStory,
   formatGeminiError,
+  generateBranchContinuation,
+  generateIllustrationImage,
   generateIllustrationPrompt,
   listAvailableModels,
   rewriteSceneRetroactively,
@@ -28,6 +32,7 @@ import {
   validateAuditBody,
   validateDeduceCharacterBody,
   validateDeduceUniverseBody,
+  validateIllustrationGenerateBody,
   validateIllustrationPromptBody,
   validateImportFileBody,
   validateImportUrlBody,
@@ -51,9 +56,11 @@ export interface ApiHandlers {
   synthesizeNarrativeSpeech: typeof synthesizeNarrativeSpeech;
   transcribeDictation: typeof transcribeDictation;
   generateIllustrationPrompt: typeof generateIllustrationPrompt;
+  generateIllustrationImage: typeof generateIllustrationImage;
   enrichImportedStory: typeof enrichImportedStory;
   importStoryFromFileBuffer: typeof importStoryFromFileBuffer;
   importStoryFromUrl: typeof importStoryFromUrl;
+  generateBranchContinuation: typeof generateBranchContinuation;
 }
 
 export interface ApiAppOptions {
@@ -63,6 +70,7 @@ export interface ApiAppOptions {
   heavyRateLimiter?: FixedWindowRateLimiter;
   ipRateLimiter?: FixedWindowRateLimiter;
   concurrencyLimiter?: ConcurrencyLimiter;
+  disableRateLimiting?: boolean;
   logger?: (entry: Record<string, unknown>) => void;
   handlers?: Partial<ApiHandlers>;
 }
@@ -77,9 +85,11 @@ const DEFAULT_HANDLERS: ApiHandlers = {
   synthesizeNarrativeSpeech,
   transcribeDictation,
   generateIllustrationPrompt,
+  generateIllustrationImage,
   enrichImportedStory,
   importStoryFromFileBuffer,
   importStoryFromUrl,
+  generateBranchContinuation,
 };
 
 function redactSensitiveText(input: string): string {
@@ -206,6 +216,9 @@ export function createApiApp(options: ApiAppOptions = {}): express.Express {
           ? errObj.status
           : 401;
       const code = typeof errObj?.code === 'string' ? errObj.code : 'unauthorized';
+      if (status === 503 && code === 'database_unconfigured') {
+        return next();
+      }
       logServerError(req, status, code, err);
       const publicMsg =
         status === 503
@@ -253,6 +266,9 @@ export function createApiApp(options: ApiAppOptions = {}): express.Express {
   };
 
   const applyRateLimits = (heavy: boolean): express.RequestHandler => {
+    if (options.disableRateLimiting) {
+      return (_req, _res, next) => next();
+    }
     return (req, res, next) => {
       const requestId = getRequestId(req);
       const clientIp = getClientIp(req);
@@ -324,8 +340,15 @@ export function createApiApp(options: ApiAppOptions = {}): express.Express {
     store,
     jsonSmall,
     jsonSnapshot,
+    jsonBinary,
     optionalAuth,
     requireAuth,
+    applyRateLimits,
+  });
+
+  registerGitRoutes(app, {
+    store,
+    verifyToken,
     applyRateLimits,
   });
 
@@ -359,6 +382,8 @@ export function createApiApp(options: ApiAppOptions = {}): express.Express {
               setting: checked.value.setting,
               tone: checked.value.tone,
               premise: checked.value.premise,
+              initialChapter: checked.value.initialChapter,
+              initialChapterTitle: checked.value.initialChapterTitle,
               seedCharacters: checked.value.seedCharacters,
             },
             checked.value.modelConfig,
@@ -454,6 +479,35 @@ export function createApiApp(options: ApiAppOptions = {}): express.Express {
           logServerError(req, status, code, err);
           return res.status(status).json({
             error: formatGeminiError(err, 'Failed to advance narrative.'),
+            code,
+            requestId,
+          });
+        }
+      });
+    },
+  );
+
+  app.post(
+    '/api/ai/continue',
+    optionalAuth,
+    applyRateLimits(false),
+    jsonSnapshot,
+    async (req, res) => {
+      const requestId = getRequestId(req);
+      const snapshot = req.body?.snapshot;
+      const targetTurnId = req.body?.targetTurnId;
+      if (!snapshot) {
+        return res.status(400).json({ error: 'Story snapshot is required.', code: 'invalid_request', requestId });
+      }
+      return withConcurrency(req, res, async () => {
+        try {
+          const result = await handlers.generateBranchContinuation(snapshot, targetTurnId, req.body?.modelConfig);
+          return res.json(result);
+        } catch (err) {
+          const { status, code } = classifyAiError(err);
+          logServerError(req, status, code, err);
+          return res.status(status).json({
+            error: formatGeminiError(err, 'Failed to generate branch continuation.'),
             code,
             requestId,
           });
@@ -660,6 +714,119 @@ export function createApiApp(options: ApiAppOptions = {}): express.Express {
           logServerError(req, status, code, err);
           return res.status(status).json({
             error: formatGeminiError(err, 'Failed to generate illustration prompt.'),
+            code,
+            requestId,
+          });
+        }
+      });
+    },
+  );
+
+  app.post(
+    '/api/story/illustration-generate',
+    optionalAuth,
+    applyRateLimits(true),
+    jsonSnapshot,
+    async (req, res) => {
+      const requestId = getRequestId(req);
+      const checked = validateIllustrationGenerateBody(req.body);
+      if (!checked.ok) {
+        return res.status(checked.status ?? 400).json({
+          error: checked.error,
+          code: checked.status === 413 ? 'payload_too_large' : 'invalid_request',
+          requestId,
+        });
+      }
+
+      return withConcurrency(req, res, async () => {
+        try {
+          const generated = await handlers.generateIllustrationImage(
+            {
+              snapshot: checked.value.snapshot,
+              targetKind: checked.value.targetKind,
+              turnId: checked.value.turnId,
+              chapterId: checked.value.chapterId,
+              stylePreference: checked.value.stylePreference,
+              customPrompt: checked.value.customPrompt,
+              caption: checked.value.caption,
+              artStyle: checked.value.artStyle,
+              aspectRatio: checked.value.aspectRatio,
+            },
+            checked.value.modelConfig,
+          );
+
+          const targetSlug =
+            checked.value.targetKind === 'chapter'
+              ? `chapter-${checked.value.chapterId || 'plate'}`
+              : `scene-${checked.value.turnId || 'plate'}`;
+          const parsedImage = parseAndValidateImagePayload({
+            base64: generated.imageBase64,
+            filename: `${targetSlug}.png`,
+          });
+          if (!parsedImage.ok) {
+            return res.status(502).json({
+              error: 'Generated illustration output was invalid. Please retry.',
+              code: 'invalid_generated_media',
+              requestId,
+            });
+          }
+
+          const authUser = (req as RequestWithSecurity).authUser;
+          if (store.isConfigured()) {
+            try {
+              const stored = await store.uploadMedia({
+                buffer: parsedImage.buffer,
+                mimeType: parsedImage.mimeType,
+                filename: parsedImage.filename,
+                ownerUid: authUser?.uid ?? null,
+                storyId: checked.value.storyId,
+                kind: 'illustration',
+              });
+              return res.json({
+                result: {
+                  url: stored.url,
+                  mediaId: stored.id,
+                  storage: 'gridfs' as const,
+                  mimeType: stored.mimeType,
+                  sizeBytes: stored.sizeBytes,
+                  prompt: generated.prompt,
+                  caption: generated.caption,
+                  artStyle: generated.artStyle,
+                  continuityChecklist: generated.continuityChecklist,
+                  aspectRatio: generated.aspectRatio,
+                  modelUsed: generated.modelUsed,
+                },
+              });
+            } catch (storageErr) {
+              logServerError(req, 500, 'gridfs_store_fallback', storageErr);
+              // Fall through to inline data URL fallback if GridFS is temporarily unavailable
+            }
+          }
+
+          const inlineDataUrl = `data:${parsedImage.mimeType};base64,${parsedImage.buffer.toString('base64')}`;
+          return res.json({
+            result: {
+              url: inlineDataUrl,
+              mediaId: undefined,
+              storage: 'inline' as const,
+              mimeType: parsedImage.mimeType,
+              sizeBytes: parsedImage.sizeBytes,
+              prompt: generated.prompt,
+              caption: generated.caption,
+              artStyle: generated.artStyle,
+              continuityChecklist: generated.continuityChecklist,
+              aspectRatio: generated.aspectRatio,
+              modelUsed: generated.modelUsed,
+            },
+          });
+        } catch (err) {
+          const { status, code } = classifyAiError(err);
+          if (status === 429) {
+            res.setHeader('Retry-After', '60');
+          }
+          logServerError(req, status, code, err);
+          return res.status(status).json({
+            error: formatGeminiError(err, 'Failed to generate illustration.', 'image'),
             code,
             requestId,
           });

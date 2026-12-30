@@ -13,7 +13,7 @@ interface AuthorNoteBlockProps {
 const SCOPE_LABELS: Record<'story' | 'chapter' | 'scene', string> = {
   story: 'Story',
   chapter: 'Chapter',
-  scene: 'Scene',
+  scene: 'Turn',
 };
 
 export const AuthorNoteBlock: React.FC<AuthorNoteBlockProps> = ({

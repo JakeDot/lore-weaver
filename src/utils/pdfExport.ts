@@ -206,7 +206,7 @@ export async function exportStoryToPdf(
       : project.turns.filter((t) => !assignedTurnIds.has(t.id));
 
   const docTitle = targetTurn
-    ? `${project.title} — Scene ${String(targetTurn.turnNumber).padStart(2, '0')}: ${targetTurn.sceneTitle}`
+    ? `${project.title} — Turn ${String(targetTurn.turnNumber).padStart(2, '0')}: ${targetTurn.sceneTitle}`
     : options.chapterId && targetChapters[0]
       ? `${project.title} — Chapter ${targetChapters[0].chapterNumber}: ${targetChapters[0].title}`
       : project.title;
@@ -262,14 +262,14 @@ export async function exportStoryToPdf(
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9);
-    const sceneMeta = `Scene ${String(turn.turnNumber).padStart(2, '0')}: ${turn.sceneTitle} · ${turn.location} · ${turn.inStoryTime}`;
+    const sceneMeta = `Turn ${String(turn.turnNumber).padStart(2, '0')}: ${turn.sceneTitle} · ${turn.location} · ${turn.inStoryTime}`;
     const sceneMetaLines = doc.splitTextToSize(sceneMeta, contentWidth) as string[];
     drawWrappedLines(sceneMetaLines, marginX, 13, [107, 114, 128]);
     y += 4;
 
     if (options.includePrompts) {
       const promptText =
-        turn.userAction || 'Initial scene generated from Universe & Premise prompt.';
+        turn.userAction || 'Initial turn generated from Universe & Premise prompt.';
       const promptKind = turn.userAction ? 'USER PROMPT / ACTION' : 'OPENING PROMPT';
       drawCalloutBox(
         promptKind,
@@ -295,13 +295,13 @@ export async function exportStoryToPdf(
     if (turn.illustration?.dataUrl) {
       const caption =
         turn.illustration.caption ||
-        `Scene ${String(turn.turnNumber).padStart(2, '0')}: ${turn.sceneTitle}`;
+        `Turn ${String(turn.turnNumber).padStart(2, '0')}: ${turn.sceneTitle}`;
       await drawIllustration(turn.illustration.dataUrl, caption);
     }
 
     if (turn.prefixNote?.trim()) {
       drawCalloutBox(
-        "SCENE BEGINNING AUTHOR'S NOTE",
+        "TURN BEGINNING AUTHOR'S NOTE",
         turn.prefixNote.trim(),
         [248, 250, 252],
         [229, 231, 235],
@@ -320,7 +320,7 @@ export async function exportStoryToPdf(
 
     if (turn.suffixNote?.trim()) {
       drawCalloutBox(
-        "SCENE ENDING AUTHOR'S NOTE",
+        "TURN ENDING AUTHOR'S NOTE",
         turn.suffixNote.trim(),
         [248, 250, 252],
         [229, 231, 235],
@@ -564,7 +564,7 @@ export async function exportStoryToPdf(
 
   const slug = slugifyTitle(project.title) || 'story';
   const suffix = targetTurn
-    ? `-scene-${String(targetTurn.turnNumber).padStart(2, '0')}`
+    ? `-turn-${String(targetTurn.turnNumber).padStart(2, '0')}`
     : options.chapterId && targetChapters[0]
       ? `-chapter-${String(targetChapters[0].chapterNumber).padStart(2, '0')}`
       : '';

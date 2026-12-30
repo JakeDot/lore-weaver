@@ -159,7 +159,7 @@ export const SharedWorkView: React.FC<SharedWorkViewProps> = ({
                   ? 'Full Story'
                   : work.scope === 'chapter'
                     ? 'Chapter'
-                    : 'Scene'}{' '}
+                    : 'Turn'}{' '}
                 <span aria-hidden="true">·</span> {work.universe}{' '}
                 {work.setting ? (
                   <>
@@ -206,7 +206,7 @@ export const SharedWorkView: React.FC<SharedWorkViewProps> = ({
                   >
                     <div className="pb-3 border-b border-neutral-100 dark:border-[#1E293B]">
                       <p className="text-xs font-mono tabular-nums text-[#6B7280] dark:text-[#94A3B8]">
-                        Scene {String(turn.turnNumber).padStart(2, '0')}{' '}
+                        Turn {String(turn.turnNumber).padStart(2, '0')}{' '}
                         <span aria-hidden="true">·</span> {turn.location}{' '}
                         <span aria-hidden="true">·</span> {turn.inStoryTime}
                       </p>

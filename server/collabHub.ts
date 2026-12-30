@@ -435,6 +435,62 @@ export function attachCollabWebSocket(
           },
           ws,
         );
+        return;
+      }
+
+      if (msgType === 'room:annotation') {
+        const text = typeof msg.text === 'string' ? msg.text.trim().slice(0, 500) : '';
+        const targetId = typeof msg.targetId === 'string' ? msg.targetId.trim() : '';
+        if (!text) return;
+        broadcastToRoom(
+          activeConn.collabId,
+          {
+            type: 'room:annotation',
+            collabId: activeConn.collabId,
+            clientId: activeConn.clientId,
+            displayName: activeConn.displayName,
+            text,
+            targetId,
+            timestamp: Date.now(),
+          },
+          ws,
+        );
+        return;
+      }
+
+      if (msgType === 'room:typing') {
+        const turnId = typeof msg.turnId === 'string' ? msg.turnId.trim() : '';
+        const isTyping = Boolean(msg.isTyping);
+        broadcastToRoom(
+          activeConn.collabId,
+          {
+            type: 'room:typing',
+            collabId: activeConn.collabId,
+            clientId: activeConn.clientId,
+            displayName: activeConn.displayName,
+            turnId,
+            isTyping,
+          },
+          ws,
+        );
+        return;
+      }
+
+      if (msgType === 'room:vote') {
+        const choiceId = typeof msg.choiceId === 'string' ? msg.choiceId.trim() : '';
+        const storyId = typeof msg.storyId === 'string' ? msg.storyId.trim() : '';
+        if (!choiceId) return;
+        broadcastToRoom(
+          activeConn.collabId,
+          {
+            type: 'room:vote',
+            collabId: activeConn.collabId,
+            clientId: activeConn.clientId,
+            displayName: activeConn.displayName,
+            choiceId,
+            storyId,
+          },
+        );
       }
     };
 

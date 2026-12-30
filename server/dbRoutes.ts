@@ -1,18 +1,23 @@
 import express from 'express';
 import type {
+  CommentModerationStatus,
   CommentTargetType,
   ModelThinkingLevel,
   PublicStoryWork,
   SharedWork,
   ShareScope,
   StoryProject,
+  StoryRole,
   StorySubscription,
   TtsVoiceName,
   UserCollection,
+  UserRole,
 } from '../src/types/story.ts';
-import { EMAIL_RE, extractBearerToken, VALID_ID_RE } from './auth.ts';
+import { isValidReactionKey } from '../src/utils/reactions.ts';
+import { EMAIL_RE, extractBearerToken, isAdmin, normalizeEmail, VALID_ID_RE } from './auth.ts';
 import type { VerifiedUser } from './auth.ts';
-import type { DataStore, UserSettingsPatch } from './mongoStore.ts';
+import { MEDIA_ID_RE, parseAndValidateImagePayload } from './mediaUtils.ts';
+import type { DataStore, MediaKind, UserSettingsPatch } from './mongoStore.ts';
 
 interface RequestWithSecurity extends express.Request {
   requestId?: string;
@@ -29,6 +34,8 @@ const VALID_THINKING = new Set<ModelThinkingLevel>([
 const VALID_VOICES = new Set<TtsVoiceName>(['Kore', 'Charon', 'Fenrir', 'Puck', 'Zephyr']);
 const VALID_SCOPES = new Set<ShareScope>(['story', 'chapter', 'scene']);
 const VALID_COMMENT_TARGETS = new Set<CommentTargetType>(['story', 'chapter', 'scene']);
+const VALID_STORY_ROLES = new Set<StoryRole>(['author', 'moderator', 'subscriber']);
+const VALID_MOD_STATUSES = new Set<CommentModerationStatus>(['approved', 'pending', 'rejected']);
 
 function getRequestId(req: express.Request): string {
   return (req as RequestWithSecurity).requestId || 'unknown';
@@ -78,12 +85,27 @@ export function registerDatabaseRoutes(
     store: DataStore;
     jsonSmall: express.RequestHandler;
     jsonSnapshot: express.RequestHandler;
+    jsonBinary: express.RequestHandler;
     optionalAuth: express.RequestHandler;
     requireAuth: express.RequestHandler;
     applyRateLimits: (heavy: boolean) => express.RequestHandler;
   },
 ) {
-  const { store, jsonSmall, jsonSnapshot, optionalAuth, requireAuth, applyRateLimits } = deps;
+  const { store, jsonSmall, jsonSnapshot, jsonBinary, optionalAuth, requireAuth, applyRateLimits } = deps;
+
+  const requireAdmin: express.RequestHandler = (req, res, next) => {
+    requireAuth(req, res, () => {
+      const authUser = (req as RequestWithSecurity).authUser;
+      if (!authUser || !isAdmin(authUser)) {
+        return res.status(403).json({
+          error: 'Administrator access is required.',
+          code: 'forbidden',
+          requestId: getRequestId(req),
+        });
+      }
+      return next();
+    });
+  };
 
   // --- Auth & User Settings ---
 
@@ -91,7 +113,7 @@ export function registerDatabaseRoutes(
     if (!isPlainObject(req.body)) {
       return res.status(400).json({ error: 'Invalid request body.', code: 'invalid_request', requestId: getRequestId(req) });
     }
-    const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const email = typeof req.body.email === 'string' ? normalizeEmail(req.body.email) : '';
     const password = typeof req.body.password === 'string' ? req.body.password : '';
     const username = typeof req.body.username === 'string' ? req.body.username.trim().slice(0, 40) : undefined;
     const displayName = typeof req.body.displayName === 'string' ? req.body.displayName.trim().slice(0, 120) : undefined;
@@ -99,7 +121,7 @@ export function registerDatabaseRoutes(
     if (!EMAIL_RE.test(email) || email.length > 254) {
       return res.status(400).json({ error: 'Please enter a valid email address.', code: 'invalid_email', requestId: getRequestId(req) });
     }
-    if (password.length < 8 || password.length > 200) {
+    if (password.trim().length < 8 || password.length > 200) {
       return res.status(400).json({ error: 'Password must be between 8 and 200 characters.', code: 'weak_password', requestId: getRequestId(req) });
     }
 
@@ -115,9 +137,9 @@ export function registerDatabaseRoutes(
     if (!isPlainObject(req.body)) {
       return res.status(400).json({ error: 'Invalid request body.', code: 'invalid_request', requestId: getRequestId(req) });
     }
-    const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const email = typeof req.body.email === 'string' ? normalizeEmail(req.body.email) : '';
     const password = typeof req.body.password === 'string' ? req.body.password : '';
-    if (!EMAIL_RE.test(email) || !password) {
+    if (!EMAIL_RE.test(email) || !password || !password.trim()) {
       return res.status(400).json({ error: 'Email and password are required.', code: 'invalid_request', requestId: getRequestId(req) });
     }
 
@@ -305,7 +327,7 @@ export function registerDatabaseRoutes(
     }
     const authUser = (req as RequestWithSecurity).authUser!;
     try {
-      await store.deleteSharedWork(authUser.uid, shareId);
+      await store.deleteSharedWork(authUser, shareId);
       return res.json({ ok: true });
     } catch (err) {
       return sendErr(res, req, err, 'Unable to revoke share link.');
@@ -373,7 +395,7 @@ export function registerDatabaseRoutes(
     }
     const authUser = (req as RequestWithSecurity).authUser!;
     try {
-      const session = await store.getCollaborationForMember(authUser.uid, collabId);
+      const session = await store.getCollaborationForMember(authUser, collabId);
       if (!session) {
         return res.status(404).json({ error: 'Collaboration room not found.', code: 'not_found', requestId: getRequestId(req) });
       }
@@ -414,7 +436,7 @@ export function registerDatabaseRoutes(
     }
     const authUser = (req as RequestWithSecurity).authUser!;
     try {
-      await store.deleteCollaboration(authUser.uid, collabId);
+      await store.deleteCollaboration(authUser, collabId);
       return res.json({ ok: true });
     } catch (err) {
       return sendErr(res, req, err, 'Unable to revoke collaboration room.');
@@ -472,13 +494,108 @@ export function registerDatabaseRoutes(
     }
   });
 
-  app.get('/api/public-stories/:publicId/comments', async (req, res) => {
+  app.delete('/api/public-stories/:publicId', requireAuth, applyRateLimits(false), async (req, res) => {
     const publicId = String(req.params.publicId || '').trim();
     if (!VALID_ID_RE.test(publicId)) {
       return res.status(400).json({ error: 'Invalid story ID.', code: 'invalid_id', requestId: getRequestId(req) });
     }
+    const authUser = (req as RequestWithSecurity).authUser!;
     try {
-      const comments = await store.listStoryComments(publicId);
+      const deleted = await store.deletePublicStory(authUser, publicId);
+      return res.json({ ok: true, deleted });
+    } catch (err) {
+      return sendErr(res, req, err, 'Unable to delete public story listing.');
+    }
+  });
+
+  app.patch('/api/public-stories/:publicId/settings', requireAuth, applyRateLimits(false), jsonSmall, async (req, res) => {
+    const publicId = String(req.params.publicId || '').trim();
+    if (!VALID_ID_RE.test(publicId)) {
+      return res.status(400).json({ error: 'Invalid story ID.', code: 'invalid_id', requestId: getRequestId(req) });
+    }
+    if (!isPlainObject(req.body) || typeof req.body.commentModerationEnabled !== 'boolean') {
+      return res.status(400).json({ error: 'commentModerationEnabled boolean is required.', code: 'invalid_request', requestId: getRequestId(req) });
+    }
+    const authUser = (req as RequestWithSecurity).authUser!;
+    try {
+      const story = await store.updatePublicStorySettings(authUser, publicId, {
+        commentModerationEnabled: req.body.commentModerationEnabled,
+      });
+      if (!story) {
+        return res.status(404).json({ error: 'Public story not found.', code: 'not_found', requestId: getRequestId(req) });
+      }
+      return res.json({ story });
+    } catch (err) {
+      return sendErr(res, req, err, 'Unable to update story moderation settings.');
+    }
+  });
+
+  app.get('/api/public-stories/:publicId/members', requireAuth, async (req, res) => {
+    const publicId = String(req.params.publicId || '').trim();
+    if (!VALID_ID_RE.test(publicId)) {
+      return res.status(400).json({ error: 'Invalid story ID.', code: 'invalid_id', requestId: getRequestId(req) });
+    }
+    const authUser = (req as RequestWithSecurity).authUser!;
+    try {
+      const members = await store.listStoryMembers(authUser, publicId);
+      if (members === null) {
+        return res.status(404).json({ error: 'Public story not found.', code: 'not_found', requestId: getRequestId(req) });
+      }
+      return res.json({ members });
+    } catch (err) {
+      return sendErr(res, req, err, 'Unable to load story members.');
+    }
+  });
+
+  app.post('/api/public-stories/:publicId/members', requireAuth, applyRateLimits(false), jsonSmall, async (req, res) => {
+    const publicId = String(req.params.publicId || '').trim();
+    if (!VALID_ID_RE.test(publicId)) {
+      return res.status(400).json({ error: 'Invalid story ID.', code: 'invalid_id', requestId: getRequestId(req) });
+    }
+    const body = isPlainObject(req.body) ? req.body : {};
+    const email = typeof body.email === 'string' ? normalizeEmail(body.email) : '';
+    const role = typeof body.role === 'string' ? (body.role as StoryRole) : ('' as StoryRole);
+    if (!EMAIL_RE.test(email) || !VALID_STORY_ROLES.has(role)) {
+      return res.status(400).json({ error: 'A valid member email and role (author, moderator, or subscriber) are required.', code: 'invalid_request', requestId: getRequestId(req) });
+    }
+    const authUser = (req as RequestWithSecurity).authUser!;
+    try {
+      const members = await store.upsertStoryMemberByEmail(authUser, publicId, email, role);
+      if (members === null) {
+        return res.status(404).json({ error: 'Public story not found.', code: 'not_found', requestId: getRequestId(req) });
+      }
+      return res.json({ members });
+    } catch (err) {
+      return sendErr(res, req, err, 'Unable to assign story role.');
+    }
+  });
+
+  app.delete('/api/public-stories/:publicId/members/:targetUid', requireAuth, applyRateLimits(false), async (req, res) => {
+    const publicId = String(req.params.publicId || '').trim();
+    const targetUid = String(req.params.targetUid || '').trim();
+    if (!VALID_ID_RE.test(publicId) || !VALID_ID_RE.test(targetUid)) {
+      return res.status(400).json({ error: 'Invalid ID.', code: 'invalid_id', requestId: getRequestId(req) });
+    }
+    const authUser = (req as RequestWithSecurity).authUser!;
+    try {
+      const members = await store.removeStoryMember(authUser, publicId, targetUid);
+      if (members === null) {
+        return res.status(404).json({ error: 'Public story not found.', code: 'not_found', requestId: getRequestId(req) });
+      }
+      return res.json({ members });
+    } catch (err) {
+      return sendErr(res, req, err, 'Unable to remove story member.');
+    }
+  });
+
+  app.get('/api/public-stories/:publicId/comments', optionalAuth, async (req, res) => {
+    const publicId = String(req.params.publicId || '').trim();
+    if (!VALID_ID_RE.test(publicId)) {
+      return res.status(400).json({ error: 'Invalid story ID.', code: 'invalid_id', requestId: getRequestId(req) });
+    }
+    const authUser = (req as RequestWithSecurity).authUser ?? null;
+    try {
+      const comments = await store.listStoryComments(publicId, authUser);
       return res.json({ comments });
     } catch (err) {
       return sendErr(res, req, err, 'Unable to load comments.');
@@ -518,6 +635,33 @@ export function registerDatabaseRoutes(
     }
   });
 
+  app.patch('/api/public-stories/:publicId/comments/:commentId/moderation', requireAuth, applyRateLimits(false), jsonSmall, async (req, res) => {
+    const publicId = String(req.params.publicId || '').trim();
+    const commentId = String(req.params.commentId || '').trim();
+    if (!VALID_ID_RE.test(publicId) || !VALID_ID_RE.test(commentId)) {
+      return res.status(400).json({ error: 'Invalid ID.', code: 'invalid_id', requestId: getRequestId(req) });
+    }
+    const rawStatus = isPlainObject(req.body) ? req.body.status : undefined;
+    if (typeof rawStatus !== 'string' || !VALID_MOD_STATUSES.has(rawStatus as CommentModerationStatus)) {
+      return res.status(400).json({ error: 'Status must be "approved", "pending", or "rejected".', code: 'invalid_request', requestId: getRequestId(req) });
+    }
+    const authUser = (req as RequestWithSecurity).authUser!;
+    try {
+      const comment = await store.moderateStoryComment(
+        authUser,
+        publicId,
+        commentId,
+        rawStatus as CommentModerationStatus,
+      );
+      if (!comment) {
+        return res.status(404).json({ error: 'Comment not found.', code: 'not_found', requestId: getRequestId(req) });
+      }
+      return res.json({ comment });
+    } catch (err) {
+      return sendErr(res, req, err, 'Unable to moderate comment.');
+    }
+  });
+
   app.delete('/api/public-stories/:publicId/comments/:commentId', requireAuth, applyRateLimits(false), async (req, res) => {
     const publicId = String(req.params.publicId || '').trim();
     const commentId = String(req.params.commentId || '').trim();
@@ -533,6 +677,65 @@ export function registerDatabaseRoutes(
     }
   });
 
+  app.get('/api/public-stories/:publicId/reactions', optionalAuth, async (req, res) => {
+    const publicId = String(req.params.publicId || '').trim();
+    if (!VALID_ID_RE.test(publicId)) {
+      return res.status(400).json({ error: 'Invalid story ID.', code: 'invalid_id', requestId: getRequestId(req) });
+    }
+    const authUser = (req as RequestWithSecurity).authUser;
+    const anonToken = typeof req.query.anonToken === 'string' ? req.query.anonToken.trim() : '';
+    const actorId = authUser?.uid
+      ? `u-${authUser.uid}`
+      : VALID_ID_RE.test(anonToken)
+        ? `a-${anonToken}`
+        : null;
+    try {
+      const reactions = await store.getStoryReactions(publicId, actorId);
+      if (!reactions) {
+        return res.status(404).json({ error: 'Public story not found.', code: 'not_found', requestId: getRequestId(req) });
+      }
+      return res.json(reactions);
+    } catch (err) {
+      return sendErr(res, req, err, 'Unable to load reactions.');
+    }
+  });
+
+  app.post('/api/public-stories/:publicId/reactions', optionalAuth, applyRateLimits(false), jsonSmall, async (req, res) => {
+    const publicId = String(req.params.publicId || '').trim();
+    if (!VALID_ID_RE.test(publicId)) {
+      return res.status(400).json({ error: 'Invalid story ID.', code: 'invalid_id', requestId: getRequestId(req) });
+    }
+    const body = isPlainObject(req.body) ? req.body : {};
+    const reactionKey = body.reactionKey;
+    if (!isValidReactionKey(reactionKey)) {
+      return res.status(400).json({ error: 'Invalid reaction key.', code: 'invalid_reaction', requestId: getRequestId(req) });
+    }
+    const authUser = (req as RequestWithSecurity).authUser;
+    const anonymous = body.anonymous === true || !authUser;
+    const anonToken = typeof body.anonToken === 'string' ? body.anonToken.trim() : '';
+    const actorId = anonymous
+      ? (VALID_ID_RE.test(anonToken) ? `a-${anonToken}` : '')
+      : (authUser?.uid ? `u-${authUser.uid}` : '');
+
+    if (!actorId) {
+      return res.status(400).json({ error: 'A valid reaction identifier is required.', code: 'invalid_request', requestId: getRequestId(req) });
+    }
+    try {
+      const reactions = await store.toggleStoryReaction(
+        publicId,
+        reactionKey,
+        actorId,
+        anonymous ? null : authUser?.uid ?? null,
+      );
+      if (!reactions) {
+        return res.status(404).json({ error: 'Public story not found.', code: 'not_found', requestId: getRequestId(req) });
+      }
+      return res.json(reactions);
+    } catch (err) {
+      return sendErr(res, req, err, 'Unable to update reaction.');
+    }
+  });
+
   app.get('/api/public-stories/:publicId/kudos', optionalAuth, async (req, res) => {
     const publicId = String(req.params.publicId || '').trim();
     if (!VALID_ID_RE.test(publicId)) {
@@ -540,7 +743,11 @@ export function registerDatabaseRoutes(
     }
     const authUser = (req as RequestWithSecurity).authUser;
     const anonToken = typeof req.query.anonToken === 'string' ? req.query.anonToken.trim() : '';
-    const kudoId = authUser?.uid || (VALID_ID_RE.test(anonToken) ? anonToken : '');
+    const kudoId = authUser?.uid
+      ? `u-${authUser.uid}`
+      : VALID_ID_RE.test(anonToken)
+        ? `a-${anonToken}`
+        : '';
     if (!kudoId) {
       return res.json({ hasGiven: false });
     }
@@ -562,8 +769,8 @@ export function registerDatabaseRoutes(
     const anonymous = body.anonymous === true || !authUser;
     const anonToken = typeof body.anonToken === 'string' ? body.anonToken.trim() : '';
     const kudoId = anonymous
-      ? (VALID_ID_RE.test(anonToken) ? anonToken : '')
-      : (authUser?.uid || '');
+      ? (VALID_ID_RE.test(anonToken) ? `a-${anonToken}` : '')
+      : (authUser?.uid ? `u-${authUser.uid}` : '');
 
     if (!kudoId) {
       return res.status(400).json({ error: 'A valid kudo identifier is required.', code: 'invalid_request', requestId: getRequestId(req) });
@@ -666,6 +873,236 @@ export function registerDatabaseRoutes(
       return res.json({ ok: true });
     } catch (err) {
       return sendErr(res, req, err, 'Unable to remove subscription.');
+    }
+  });
+
+  // --- Administrator RBAC Routes ---
+
+  app.get('/api/admin/users', requireAdmin, async (req, res) => {
+    try {
+      const users = await store.listAllUsers();
+      return res.json({ users });
+    } catch (err) {
+      return sendErr(res, req, err, 'Unable to load user directory.');
+    }
+  });
+
+  app.patch('/api/admin/users/:uid/role', requireAdmin, applyRateLimits(false), jsonSmall, async (req, res) => {
+    const targetUid = String(req.params.uid || '').trim();
+    if (!VALID_ID_RE.test(targetUid)) {
+      return res.status(400).json({ error: 'Invalid user ID.', code: 'invalid_id', requestId: getRequestId(req) });
+    }
+    const rawRole = isPlainObject(req.body) ? req.body.role : undefined;
+    if (rawRole !== 'admin' && rawRole !== 'user') {
+      return res.status(400).json({ error: 'Role must be "user" or "admin".', code: 'invalid_role', requestId: getRequestId(req) });
+    }
+    const authUser = (req as RequestWithSecurity).authUser!;
+    try {
+      const user = await store.updateUserRole(authUser, targetUid, rawRole as UserRole);
+      return res.json({ user });
+    } catch (err) {
+      return sendErr(res, req, err, 'Unable to update user role.');
+    }
+  });
+
+  app.get('/api/admin/stories', requireAdmin, async (req, res) => {
+    try {
+      const stories = await store.listAllStories();
+      return res.json({ stories });
+    } catch (err) {
+      return sendErr(res, req, err, 'Unable to load stories.');
+    }
+  });
+
+  app.get('/api/admin/stories/:ownerUid/:storyId', requireAdmin, async (req, res) => {
+    const ownerUid = String(req.params.ownerUid || '').trim();
+    const storyId = String(req.params.storyId || '').trim();
+    if (!VALID_ID_RE.test(ownerUid) || !VALID_ID_RE.test(storyId)) {
+      return res.status(400).json({ error: 'Invalid owner or story ID.', code: 'invalid_id', requestId: getRequestId(req) });
+    }
+    try {
+      const result = await store.getAnyStory(ownerUid, storyId);
+      if (!result) {
+        return res.status(404).json({ error: 'Story not found.', code: 'not_found', requestId: getRequestId(req) });
+      }
+      return res.json(result);
+    } catch (err) {
+      return sendErr(res, req, err, 'Unable to load story.');
+    }
+  });
+
+  app.put('/api/admin/stories/:ownerUid/:storyId', requireAdmin, applyRateLimits(false), jsonSnapshot, async (req, res) => {
+    const ownerUid = String(req.params.ownerUid || '').trim();
+    const storyId = String(req.params.storyId || '').trim();
+    if (!VALID_ID_RE.test(ownerUid) || !VALID_ID_RE.test(storyId)) {
+      return res.status(400).json({ error: 'Invalid owner or story ID.', code: 'invalid_id', requestId: getRequestId(req) });
+    }
+    if (!isPlainObject(req.body) || !isPlainObject(req.body.story)) {
+      return res.status(400).json({ error: 'Story payload is required.', code: 'invalid_request', requestId: getRequestId(req) });
+    }
+    const rawStory = req.body.story as unknown as StoryProject;
+    if (!Array.isArray(rawStory.turns) || !Array.isArray(rawStory.characters) || !Array.isArray(rawStory.crossIndex)) {
+      return res.status(400).json({ error: 'Story turns, characters, and crossIndex must be arrays.', code: 'invalid_request', requestId: getRequestId(req) });
+    }
+    try {
+      const saved = await store.upsertAnyStory(ownerUid, { ...rawStory, id: storyId });
+      return res.json({ story: saved });
+    } catch (err) {
+      return sendErr(res, req, err, 'Unable to save story.');
+    }
+  });
+
+  app.delete('/api/admin/stories/:ownerUid/:storyId', requireAdmin, applyRateLimits(false), async (req, res) => {
+    const ownerUid = String(req.params.ownerUid || '').trim();
+    const storyId = String(req.params.storyId || '').trim();
+    if (!VALID_ID_RE.test(ownerUid) || !VALID_ID_RE.test(storyId)) {
+      return res.status(400).json({ error: 'Invalid owner or story ID.', code: 'invalid_id', requestId: getRequestId(req) });
+    }
+    try {
+      const deleted = await store.deleteAnyStory(ownerUid, storyId);
+      return res.json({ ok: true, deleted });
+    } catch (err) {
+      return sendErr(res, req, err, 'Unable to delete story.');
+    }
+  });
+
+  // --- GridFS Binary Media Storage ---
+
+  app.get('/api/media', requireAuth, async (req, res) => {
+    const authUser = (req as RequestWithSecurity).authUser!;
+    try {
+      const media = await store.listMediaForUser(authUser.uid);
+      return res.json({ media });
+    } catch (err) {
+      return sendErr(res, req, err, 'Unable to load media files.');
+    }
+  });
+
+  app.post('/api/media', requireAuth, applyRateLimits(false), jsonBinary, async (req, res) => {
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({
+        error: 'Invalid request body.',
+        code: 'invalid_request',
+        requestId: getRequestId(req),
+      });
+    }
+    const parsed = parseAndValidateImagePayload({
+      dataUrl: req.body.dataUrl,
+      base64: req.body.base64,
+      filename: req.body.filename,
+    });
+    if (!parsed.ok) {
+      return res.status(parsed.status).json({
+        error: parsed.error,
+        code: parsed.status === 413 ? 'payload_too_large' : 'invalid_media',
+        requestId: getRequestId(req),
+      });
+    }
+
+    const rawKind = req.body.kind;
+    const kind: MediaKind =
+      rawKind === 'illustration' || rawKind === 'cover' || rawKind === 'upload'
+        ? rawKind
+        : 'upload';
+    const storyId =
+      typeof req.body.storyId === 'string' && VALID_ID_RE.test(req.body.storyId.trim())
+        ? req.body.storyId.trim()
+        : undefined;
+    const authUser = (req as RequestWithSecurity).authUser!;
+
+    try {
+      const media = await store.uploadMedia({
+        buffer: parsed.buffer,
+        mimeType: parsed.mimeType,
+        filename: parsed.filename,
+        ownerUid: authUser.uid,
+        storyId,
+        kind,
+      });
+      return res.status(201).json({ media });
+    } catch (err) {
+      return sendErr(res, req, err, 'Unable to store image in GridFS.');
+    }
+  });
+
+  app.get('/api/media/:mediaId', async (req, res) => {
+    const mediaId = String(req.params.mediaId || '').trim();
+    if (!MEDIA_ID_RE.test(mediaId)) {
+      return res.status(400).json({
+        error: 'Invalid media ID.',
+        code: 'invalid_id',
+        requestId: getRequestId(req),
+      });
+    }
+    try {
+      const found = await store.getMedia(mediaId);
+      if (!found) {
+        return res.status(404).json({
+          error: 'Media file not found.',
+          code: 'not_found',
+          requestId: getRequestId(req),
+        });
+      }
+
+      const { meta, stream } = found;
+      const etag = `"${meta.sha256}"`;
+      res.setHeader('Content-Type', meta.mimeType);
+      res.setHeader('Content-Length', String(meta.sizeBytes));
+      res.setHeader('ETag', etag);
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+      res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+
+      const ifNoneMatch = req.headers['if-none-match'];
+      if (typeof ifNoneMatch === 'string' && ifNoneMatch.trim() === etag) {
+        stream.destroy();
+        return res.status(304).end();
+      }
+
+      res.on('close', () => {
+        if (!res.writableEnded) {
+          stream.destroy();
+        }
+      });
+
+      stream.on('error', (err) => {
+        if (!res.headersSent) {
+          sendErr(res, req, err, 'Unable to stream media file.');
+        } else {
+          res.destroy();
+        }
+      });
+
+      stream.pipe(res);
+      return;
+    } catch (err) {
+      return sendErr(res, req, err, 'Unable to load media file.');
+    }
+  });
+
+  app.delete('/api/media/:mediaId', requireAuth, applyRateLimits(false), async (req, res) => {
+    const mediaId = String(req.params.mediaId || '').trim();
+    if (!MEDIA_ID_RE.test(mediaId)) {
+      return res.status(400).json({
+        error: 'Invalid media ID.',
+        code: 'invalid_id',
+        requestId: getRequestId(req),
+      });
+    }
+    const authUser = (req as RequestWithSecurity).authUser!;
+    try {
+      const deleted = await store.deleteMedia(authUser, mediaId);
+      if (!deleted) {
+        return res.status(404).json({
+          error: 'Media file not found.',
+          code: 'not_found',
+          requestId: getRequestId(req),
+        });
+      }
+      return res.json({ ok: true, deleted: true });
+    } catch (err) {
+      return sendErr(res, req, err, 'Unable to delete media file.');
     }
   });
 }

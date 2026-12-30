@@ -45,11 +45,11 @@ export const AuthCredentialsForm: React.FC<AuthCredentialsFormProps> = ({
       setLocalError('Please enter a valid email address.');
       return;
     }
-    if (mode === 'register' && password.length < 8) {
+    if (mode === 'register' && password.trim().length < 8) {
       setLocalError('Password must be at least 8 characters.');
       return;
     }
-    if (!password) {
+    if (!password || !password.trim()) {
       setLocalError('Please enter your password.');
       return;
     }
@@ -62,7 +62,7 @@ export const AuthCredentialsForm: React.FC<AuthCredentialsFormProps> = ({
   };
 
   return (
-    <form onSubmit={(e) => void handleSubmit(e)} className={compact ? 'space-y-2.5' : 'space-y-3'}>
+    <form noValidate onSubmit={(e) => void handleSubmit(e)} className={compact ? 'space-y-2.5' : 'space-y-3'}>
       <div className="inline-flex rounded border border-[#E5E0D8] dark:border-[#34302A] bg-[#F3EFE9] dark:bg-[#1E1C19] p-0.5 text-xs font-sans">
         <button
           type="button"

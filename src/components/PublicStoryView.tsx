@@ -9,19 +9,25 @@ import {
   GitFork,
   Heart,
   Tag,
+  Trash2,
+  Zap,
 } from 'lucide-react';
 import {
+  CommentModerationStatus,
   CommentTargetType,
   PublicStoryWork,
   StoryComment,
   StoryDisplayMode,
+  StoryMember,
   StoryProject,
   StoryTurn,
   UserCollection,
 } from '../types/story';
+import { REACTION_CATALOG, StoryReactionKey, StoryReactionSummary } from '../utils/reactions';
 import { buildPublicStoryUrl } from '../utils/storyLinks';
 import { AuthorNoteBlock } from './AuthorNoteBlock';
 import { CommentAddPayload, CommentsSection } from './CommentsSection';
+import { StoryCommunityPanel } from './StoryCommunityPanel';
 import { StoryFloatingBar } from './StoryFloatingBar';
 
 interface PublicStoryViewProps {
@@ -51,6 +57,23 @@ interface PublicStoryViewProps {
   onDeleteComment: (storyId: string, commentId: string) => Promise<void> | void;
   onOpenInStudio: (project: StoryProject) => void;
   onEditTagsAndVisibility?: () => void;
+  onDeleteStory?: () => Promise<void> | void;
+  reactions?: StoryReactionSummary;
+  onToggleReaction?: (
+    storyId: string,
+    reactionKey: StoryReactionKey,
+    options?: { anonymous?: boolean },
+  ) => Promise<void> | void;
+  canManageStoryRoles?: boolean;
+  canAssignAuthor?: boolean;
+  canModerateComments?: boolean;
+  onToggleCommentModeration?: (enabled: boolean) => Promise<void>;
+  onModerateComment?: (
+    storyId: string,
+    commentId: string,
+    status: CommentModerationStatus,
+  ) => Promise<void> | void;
+  onStoryMembersUpdated?: (members: StoryMember[]) => void;
 }
 
 export const PublicStoryView: React.FC<PublicStoryViewProps> = ({
@@ -74,12 +97,25 @@ export const PublicStoryView: React.FC<PublicStoryViewProps> = ({
   onDeleteComment,
   onOpenInStudio,
   onEditTagsAndVisibility,
+  onDeleteStory,
+  reactions,
+  onToggleReaction,
+  canManageStoryRoles = false,
+  canAssignAuthor = false,
+  canModerateComments = false,
+  onToggleCommentModeration,
+  onModerateComment,
+  onStoryMembersUpdated,
 }) => {
   const [selectedTurnIndex, setSelectedTurnIndex] = useState(0);
   const [selectedChapterIdx, setSelectedChapterIdx] = useState(0);
   const [giveAnonymously, setGiveAnonymously] = useState(!isSignedIn);
   const [givingKudo, setGivingKudo] = useState(false);
+  const [togglingReactionKey, setTogglingReactionKey] = useState<string | null>(null);
+  const [megaBurst, setMegaBurst] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deletingStory, setDeletingStory] = useState(false);
 
   useEffect(() => {
     setSelectedTurnIndex(0);
@@ -128,7 +164,7 @@ export const PublicStoryView: React.FC<PublicStoryViewProps> = ({
     if (unassigned.length > 0) {
       groups.push({
         id: `${story.id}-unassigned`,
-        title: 'Recent Unassigned Scenes',
+        title: 'Recent Unassigned Turns',
         summary: '',
         prefixNote: undefined as string | undefined,
         suffixNote: undefined as string | undefined,
@@ -160,7 +196,7 @@ export const PublicStoryView: React.FC<PublicStoryViewProps> = ({
       return {
         scope: 'scene',
         targetId: activeTurn.id,
-        targetLabel: `Scene ${String(activeTurn.turnNumber).padStart(2, '0')} — ${activeTurn.sceneTitle}`,
+        targetLabel: `Turn ${String(activeTurn.turnNumber).padStart(2, '0')} — ${activeTurn.sceneTitle}`,
       };
     }
     if (displayMode === 'chapters' && activeChapterGroup && !activeChapterGroup.isSynthetic) {
@@ -225,7 +261,7 @@ export const PublicStoryView: React.FC<PublicStoryViewProps> = ({
     <div key={turn.id} className="space-y-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="font-editorial text-xl font-semibold text-[#111827] dark:text-[#F1F5F9]">
-          Scene {String(turn.turnNumber).padStart(2, '0')} — {turn.sceneTitle}
+          Turn {String(turn.turnNumber).padStart(2, '0')} — {turn.sceneTitle}
         </h3>
         <p className="text-xs text-[#6B7280] dark:text-[#94A3B8]">
           {turn.location} · {turn.inStoryTime}
@@ -283,6 +319,44 @@ export const PublicStoryView: React.FC<PublicStoryViewProps> = ({
               <Tag className="w-3.5 h-3.5 text-[#1D4ED8] dark:text-[#60A5FA]" />
               Edit Tags &amp; Privacy
             </button>
+          )}
+          {isOwner && onDeleteStory && (
+            confirmingDelete ? (
+              <div className="inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={deletingStory}
+                  onClick={async () => {
+                    setDeletingStory(true);
+                    try {
+                      await onDeleteStory();
+                    } finally {
+                      setDeletingStory(false);
+                      setConfirmingDelete(false);
+                    }
+                  }}
+                  className="px-2.5 py-1.5 text-xs font-medium text-white bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-50 rounded-lg cursor-pointer"
+                >
+                  {deletingStory ? 'Deleting...' : 'Confirm Delete'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmingDelete(false)}
+                  className="px-2.5 py-1.5 text-xs font-medium text-[#4B5563] dark:text-[#CBD5E1] bg-white dark:bg-[#111827] border border-neutral-300 dark:border-[#334155] rounded-lg cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmingDelete(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#DC2626] dark:text-[#F87171] bg-white dark:bg-[#111827] hover:bg-[#FEF2F2] dark:hover:bg-[#450A0A]/40 border border-[#FECACA] dark:border-[#7F1D1D]/70 rounded-lg cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Delete Story
+              </button>
+            )
           )}
           <button
             type="button"
@@ -375,7 +449,7 @@ export const PublicStoryView: React.FC<PublicStoryViewProps> = ({
           <dt className="font-semibold text-[#4B5563] dark:text-[#CBD5E1]">Stats</dt>
           <dd className="font-mono text-[#4B5563] dark:text-[#CBD5E1] tabular-nums">
             Published {new Date(story.createdAtMs).toLocaleDateString()} · Words:{' '}
-            {story.wordCount.toLocaleString()} · Scenes: {story.turns.length} ·
+            {story.wordCount.toLocaleString()} · Turns: {story.turns.length} ·
             Comments: {comments.length} · Kudos: {story.kudosCount}
           </dd>
         </dl>
@@ -397,7 +471,7 @@ export const PublicStoryView: React.FC<PublicStoryViewProps> = ({
         >
           {(
             [
-              { id: 'scene', label: 'Current Scene' },
+              { id: 'scene', label: 'Current Turn' },
               { id: 'chapters', label: 'Chapters' },
               { id: 'story', label: 'Full Story' },
             ] as const
@@ -424,12 +498,12 @@ export const PublicStoryView: React.FC<PublicStoryViewProps> = ({
               disabled={clampedTurnIndex === 0}
               onClick={() => setSelectedTurnIndex((i) => Math.max(0, i - 1))}
               className="p-1.5 border border-neutral-300 dark:border-[#334155] rounded-md disabled:opacity-40 hover:bg-neutral-50 dark:hover:bg-[#1E293B] cursor-pointer"
-              aria-label="Previous scene"
+              aria-label="Previous turn"
             >
               <ChevronLeft className="w-3.5 h-3.5" />
             </button>
             <span className="font-mono text-[#111827] dark:text-[#F1F5F9]">
-              Scene {clampedTurnIndex + 1} of {story.turns.length}
+              Turn {clampedTurnIndex + 1} of {story.turns.length}
             </span>
             <button
               type="button"
@@ -438,7 +512,7 @@ export const PublicStoryView: React.FC<PublicStoryViewProps> = ({
                 setSelectedTurnIndex((i) => Math.min(story.turns.length - 1, i + 1))
               }
               className="p-1.5 border border-neutral-300 dark:border-[#334155] rounded-md disabled:opacity-40 hover:bg-neutral-50 dark:hover:bg-[#1E293B] cursor-pointer"
-              aria-label="Next scene"
+              aria-label="Next turn"
             >
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
@@ -556,54 +630,157 @@ export const PublicStoryView: React.FC<PublicStoryViewProps> = ({
             />
           )}
 
-        {/* Kudos Bar (Supports Anonymous Kudos) */}
-        <div className="pt-6 border-t border-neutral-200 dark:border-[#263042] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <p className="text-sm font-medium text-[#111827] dark:text-[#F1F5F9]">
-              {hasGivenKudo
-                ? 'You have left kudos on this work.'
-                : 'Enjoyed this story? Leave kudos for the author.'}
-            </p>
-            <p className="font-mono text-xs text-[#6B7280] dark:text-[#94A3B8] tabular-nums">
-              {story.kudosCount} {story.kudosCount === 1 ? 'person' : 'people'} left kudos
-            </p>
-          </div>
+        {/* Kudos & Community Reactions Bar (Discord-style Mega-Kudos & Reactions) */}
+        <div className="pt-6 border-t border-neutral-200 dark:border-[#263042] space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <p className="text-sm font-medium text-[#111827] dark:text-[#F1F5F9]">
+                {hasGivenKudo
+                  ? 'You have left kudos on this work.'
+                  : 'Enjoyed this story? Leave kudos or drop a reaction for the author.'}
+              </p>
+              <p className="font-mono text-xs text-[#6B7280] dark:text-[#94A3B8] tabular-nums">
+                {story.kudosCount} {story.kudosCount === 1 ? 'person' : 'people'} left kudos
+                {(reactions?.megaKudosCount ?? story.megaKudosCount ?? 0) > 0 && (
+                  <>
+                    {' '}· {reactions?.megaKudosCount ?? story.megaKudosCount ?? 0} mega-kudos
+                  </>
+                )}
+              </p>
+            </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            {!hasGivenKudo && (
-              <label className="inline-flex items-center gap-1.5 text-xs text-[#4B5563] dark:text-[#CBD5E1] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={giveAnonymously || !isSignedIn}
-                  disabled={!isSignedIn}
-                  onChange={(e) => setGiveAnonymously(e.target.checked)}
-                  className="rounded border-neutral-300 dark:border-[#334155] text-[#1D4ED8] dark:text-[#60A5FA]"
-                />
-                Anonymous kudos
-              </label>
-            )}
+            <div className="flex flex-wrap items-center gap-2.5">
+              {!hasGivenKudo && (
+                <label className="inline-flex items-center gap-1.5 text-xs text-[#4B5563] dark:text-[#CBD5E1] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={giveAnonymously || !isSignedIn}
+                    disabled={!isSignedIn}
+                    onChange={(e) => setGiveAnonymously(e.target.checked)}
+                    className="rounded border-neutral-300 dark:border-[#334155] text-[#1D4ED8] dark:text-[#60A5FA]"
+                  />
+                  Anonymous
+                </label>
+              )}
 
-            <button
-              type="button"
-              onClick={() => void handleKudoClick()}
-              disabled={hasGivenKudo || givingKudo}
-              data-testid="give-kudos-btn"
-              className={`inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
-                hasGivenKudo
-                  ? 'bg-[#FEF2F2] dark:bg-[#450A0A]/45 border-[#FECACA] dark:border-[#7F1D1D]/70 text-[#991B1B] dark:text-[#FCA5A5] cursor-default'
-                  : 'bg-white dark:bg-[#111827] hover:bg-[#FEF2F2] dark:hover:bg-[#450A0A]/60 border-neutral-300 dark:border-[#334155] hover:border-[#FCA5A5] dark:hover:border-[#B91C1C] text-[#111827] dark:text-[#F1F5F9] cursor-pointer'
-              }`}
-            >
-              <Heart
-                className={`w-4 h-4 ${
-                  hasGivenKudo ? 'fill-[#DC2626] dark:fill-[#F87171] text-[#DC2626] dark:text-[#F87171]' : 'text-[#DC2626] dark:text-[#F87171]'
+              <button
+                type="button"
+                onClick={() => void handleKudoClick()}
+                disabled={hasGivenKudo || givingKudo}
+                data-testid="give-kudos-btn"
+                className={`inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                  hasGivenKudo
+                    ? 'bg-[#FEF2F2] dark:bg-[#450A0A]/45 border-[#FECACA] dark:border-[#7F1D1D]/70 text-[#991B1B] dark:text-[#FCA5A5] cursor-default'
+                    : 'bg-white dark:bg-[#111827] hover:bg-[#FEF2F2] dark:hover:bg-[#450A0A]/60 border-neutral-300 dark:border-[#334155] hover:border-[#FCA5A5] dark:hover:border-[#B91C1C] text-[#111827] dark:text-[#F1F5F9] cursor-pointer'
                 }`}
-              />
-              {hasGivenKudo ? 'Kudos Given' : 'Give Kudos ♥'}
-            </button>
+              >
+                <Heart
+                  className={`w-4 h-4 ${
+                    hasGivenKudo ? 'fill-[#DC2626] dark:fill-[#F87171] text-[#DC2626] dark:text-[#F87171]' : 'text-[#DC2626] dark:text-[#F87171]'
+                  }`}
+                />
+                {hasGivenKudo ? 'Kudos Given' : 'Give Kudos ♥'}
+              </button>
+
+              {onToggleReaction && (() => {
+                const megaActive = Boolean(reactions?.myReactions.includes('mega_kudos'));
+                const megaCount =
+                  reactions?.megaKudosCount ?? story.megaKudosCount ?? 0;
+                return (
+                  <button
+                    type="button"
+                    data-testid="mega-kudos-btn"
+                    disabled={togglingReactionKey === 'mega_kudos'}
+                    onClick={async () => {
+                      setTogglingReactionKey('mega_kudos');
+                      if (!megaActive) {
+                        setMegaBurst(true);
+                        window.setTimeout(() => setMegaBurst(false), 450);
+                      }
+                      try {
+                        await onToggleReaction(story.id, 'mega_kudos', {
+                          anonymous: giveAnonymously || !isSignedIn,
+                        });
+                      } finally {
+                        setTogglingReactionKey(null);
+                      }
+                    }}
+                    className={`inline-flex items-center justify-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-lg border transition-transform motion-reduce:transition-none whitespace-nowrap shrink-0 cursor-pointer ${
+                      megaBurst ? 'scale-105' : 'scale-100'
+                    } ${
+                      megaActive
+                        ? 'bg-[#FEF3C7] dark:bg-[#78350F]/50 border-[#F59E0B] dark:border-[#FBBF24] text-[#92400E] dark:text-[#FDE68A]'
+                        : 'bg-white dark:bg-[#111827] hover:bg-[#FFFBEB] dark:hover:bg-[#78350F]/30 border-[#FCD34D] dark:border-[#B45309] text-[#B45309] dark:text-[#FBBF24]'
+                    }`}
+                  >
+                    <Zap className={`w-4 h-4 ${megaActive ? 'fill-current' : ''}`} />
+                    <span>Mega Kudos</span>
+                    <span className="font-mono text-xs tabular-nums">{megaCount}</span>
+                  </button>
+                );
+              })()}
+            </div>
           </div>
+
+          {onToggleReaction && (
+            <div
+              role="group"
+              aria-label="Community reactions"
+              className="flex flex-wrap items-center gap-2"
+            >
+              {REACTION_CATALOG.filter((item) => !item.isMega).map((item) => {
+                const active = Boolean(reactions?.myReactions.includes(item.key));
+                const count =
+                  reactions?.counts[item.key] ?? story.reactionCounts?.[item.key] ?? 0;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    disabled={togglingReactionKey === item.key}
+                    aria-pressed={active}
+                    title={item.label}
+                    onClick={async () => {
+                      setTogglingReactionKey(item.key);
+                      try {
+                        await onToggleReaction(story.id, item.key, {
+                          anonymous: giveAnonymously || !isSignedIn,
+                        });
+                      } finally {
+                        setTogglingReactionKey(null);
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-[#EFF6FF] dark:bg-[#172554]/60 border-[#60A5FA] dark:border-[#3B82F6] text-[#1D4ED8] dark:text-[#93C5FD] font-semibold'
+                        : 'bg-neutral-50 dark:bg-[#161E2E] hover:bg-neutral-100 dark:hover:bg-[#1E293B] border-neutral-200 dark:border-[#263042] text-[#374151] dark:text-[#CBD5E1]'
+                    }`}
+                  >
+                    <span aria-hidden="true">{item.emoji}</span>
+                    <span>{item.label}</span>
+                    {count > 0 && (
+                      <span className="font-mono text-[11px] tabular-nums">{count}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       </article>
+
+      {(canManageStoryRoles || canModerateComments) && onToggleCommentModeration && (
+        <StoryCommunityPanel
+          publicStoryId={story.id}
+          ownerDisplayName={story.authorName}
+          commentModerationEnabled={story.commentModerationEnabled === true}
+          pendingCount={comments.filter((c) => c.moderationStatus === 'pending').length}
+          canManageSettings={canManageStoryRoles}
+          canAssignAuthor={canAssignAuthor}
+          initialMembers={story.storyMembers}
+          onToggleModeration={onToggleCommentModeration}
+          onMembersUpdated={onStoryMembersUpdated}
+        />
+      )}
 
       {/* Hierarchical Reader Comments Section (rolls scene -> chapter -> story) */}
       <CommentsSection
@@ -617,8 +794,11 @@ export const PublicStoryView: React.FC<PublicStoryViewProps> = ({
         currentReaderUid={currentReaderUid}
         currentReaderName={currentReaderName}
         isOwner={isOwner}
+        canModerate={canModerateComments}
+        commentModerationEnabled={story.commentModerationEnabled === true}
         onAddComment={onAddComment}
         onDeleteComment={onDeleteComment}
+        onModerateComment={onModerateComment}
       />
 
       {/* Hovering Overlay Storywide Menu Bar */}

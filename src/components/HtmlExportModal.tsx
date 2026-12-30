@@ -179,7 +179,7 @@ export const HtmlExportModal: React.FC<HtmlExportModalProps> = ({
                     User Prompts &amp; Premise
                   </span>
                   <span className="text-xs text-[#6B7280] dark:text-[#94A3B8]">
-                    Includes the initial premise and every scene action or custom prompt.
+                    Includes the initial premise and every turn action or custom prompt.
                   </span>
                 </span>
               </label>
@@ -213,7 +213,7 @@ export const HtmlExportModal: React.FC<HtmlExportModalProps> = ({
                     Continuity Verification Notes
                   </span>
                   <span className="text-xs text-[#6B7280] dark:text-[#94A3B8]">
-                    Logs Cross-Index checks recorded per scene.
+                    Logs Cross-Index checks recorded per turn.
                   </span>
                 </span>
               </label>

@@ -207,7 +207,7 @@ export const CollaborationModal: React.FC<CollaborationModalProps> = ({
                 Collaborate Live <span aria-hidden="true">·</span> {story.universe}{' '}
                 <span aria-hidden="true">·</span>{' '}
                 <span className="font-mono tabular-nums">
-                  {story.turns.length} {story.turns.length === 1 ? 'scene' : 'scenes'}
+                  {story.turns.length} {story.turns.length === 1 ? 'turn' : 'turns'}
                 </span>
               </p>
               <h2
@@ -269,7 +269,7 @@ export const CollaborationModal: React.FC<CollaborationModalProps> = ({
                     Sign in to create a live collaboration link
                   </h3>
                   <p className="text-xs text-[#4B5563] dark:text-[#CBD5E1] mt-1 leading-relaxed">
-                    Collaboration links invite signed-in co-authors to write scenes, edit characters, organize chapters, and audit continuity together in real time via WebSockets and the server database.
+                    Collaboration links invite signed-in co-authors to write turns, edit characters, organize chapters, and audit continuity together in real time via WebSockets and the server database.
                   </p>
                 </div>
               </div>
@@ -330,7 +330,7 @@ export const CollaborationModal: React.FC<CollaborationModalProps> = ({
                   </button>
                 </div>
                 <p className="text-[11px] text-[#6B7280] dark:text-[#94A3B8]">
-                  Signed-in co-authors with this link can edit scenes, cast, and chapters together live. Last edited by{' '}
+                  Signed-in co-authors with this link can edit turns, cast, and chapters together live. Last edited by{' '}
                   <span className="font-medium text-[#111827] dark:text-[#F1F5F9]">
                     {session?.lastEditedByName || user.displayName || 'You'}
                   </span>
@@ -398,7 +398,7 @@ export const CollaborationModal: React.FC<CollaborationModalProps> = ({
               <p className="text-sm text-[#4B5563] dark:text-[#CBD5E1] leading-relaxed">
                 Create an invite-only collaboration room for{' '}
                 <strong className="font-semibold text-[#111827] dark:text-[#F1F5F9]">{story.title}</strong>.
-                Co-authors who open the link and sign in can steer scenes, update the Cross-Index, and organize chapters with you in real time.
+                Co-authors who open the link and sign in can steer turns, update the Cross-Index, and organize chapters with you in real time.
               </p>
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-neutral-100 dark:border-[#1E293B]">
                 <button

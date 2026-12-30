@@ -26,6 +26,8 @@ const INITIAL_KUDO_COUNTS: Record<string, number> = {
   'pub-hogwarts-1995': 42,
   'pub-dune-arrakeen': 29,
   'pub-meridian-1889': 36,
+  'pub-container-of-secrets': 31,
+  'pub-cyberpunk-2144': 38,
 };
 
 const INITIAL_COMMENTS: Record<string, StoryComment[]> = {
@@ -38,8 +40,8 @@ const INITIAL_COMMENTS: Record<string, StoryComment[]> = {
       body: 'The detail about the wand-core ledger excluding Muggle-born third-years sets up the Ministry conspiracy brilliantly. Already hooked.',
       targetType: 'scene',
       targetId: UNIVERSE_TEMPLATES[0].starterProject.turns[0].id,
-      targetLabel: 'Scene 01 — The Ledger Behind the Tapestry',
-      chapterOrSceneLabel: 'Scene 01 — The Ledger Behind the Tapestry',
+      targetLabel: 'Turn 01 — The Ledger Behind the Tapestry',
+      chapterOrSceneLabel: 'Turn 01 — The Ledger Behind the Tapestry',
       storyIsPrivate: false,
       createdAtMs: SEED_NOW - 1000 * 60 * 60 * 5,
       updatedAtMs: SEED_NOW - 1000 * 60 * 60 * 5,
@@ -52,8 +54,8 @@ const INITIAL_COMMENTS: Record<string, StoryComment[]> = {
       body: 'Hermione’s immediate instinct to check Filch vs. Snape on the Marauder’s Map feels completely faithful to fifth-year canon.',
       targetType: 'scene',
       targetId: UNIVERSE_TEMPLATES[0].starterProject.turns[0].id,
-      targetLabel: 'Scene 01 — The Ledger Behind the Tapestry',
-      chapterOrSceneLabel: 'Scene 01 — The Ledger Behind the Tapestry',
+      targetLabel: 'Turn 01 — The Ledger Behind the Tapestry',
+      chapterOrSceneLabel: 'Turn 01 — The Ledger Behind the Tapestry',
       parentCommentId: 'cmt-seed-hp-1',
       storyIsPrivate: false,
       createdAtMs: SEED_NOW - 1000 * 60 * 60 * 2,
@@ -69,8 +71,8 @@ const INITIAL_COMMENTS: Record<string, StoryComment[]> = {
       body: 'Leaving the water untouched to frame a desert kill is a razor-sharp Mentat detail. Curious how Shadout Mapes reacts.',
       targetType: 'scene',
       targetId: UNIVERSE_TEMPLATES[1].starterProject.turns[0].id,
-      targetLabel: 'Scene 01 — Moisture on the Conservatory Stone',
-      chapterOrSceneLabel: 'Scene 01 — Moisture on the Conservatory Stone',
+      targetLabel: 'Turn 01 — Moisture on the Conservatory Stone',
+      chapterOrSceneLabel: 'Turn 01 — Moisture on the Conservatory Stone',
       storyIsPrivate: false,
       createdAtMs: SEED_NOW - 1000 * 60 * 60 * 9,
       updatedAtMs: SEED_NOW - 1000 * 60 * 60 * 9,
@@ -85,11 +87,43 @@ const INITIAL_COMMENTS: Record<string, StoryComment[]> = {
       body: 'A pocket astrolabe that spins backward when someone lies is such a tactile detective hook—especially under a 45-minute tide clock.',
       targetType: 'scene',
       targetId: UNIVERSE_TEMPLATES[2].starterProject.turns[0].id,
-      targetLabel: 'Scene 01 — The Backward Escapement',
-      chapterOrSceneLabel: 'Scene 01 — The Backward Escapement',
+      targetLabel: 'Turn 01 — The Backward Escapement',
+      chapterOrSceneLabel: 'Turn 01 — The Backward Escapement',
       storyIsPrivate: false,
       createdAtMs: SEED_NOW - 1000 * 60 * 60 * 14,
       updatedAtMs: SEED_NOW - 1000 * 60 * 60 * 14,
+    },
+  ],
+  'pub-container-of-secrets': [
+    {
+      id: 'cmt-seed-cos-1',
+      storyId: 'pub-container-of-secrets',
+      authorUid: 'reader-bugcatcher-jakedot',
+      authorName: 'Bugcatcher JakeDot',
+      body: 'Snape deducting ten points from Gryffindor for blocking Port 3000 on an uncached MongoDB download is painfully accurate. Instant Mega-Kudos.',
+      targetType: 'scene',
+      targetId: UNIVERSE_TEMPLATES[3]?.starterProject.turns[0]?.id ?? 'turn-cos-1',
+      targetLabel: 'Turn 01 — The Container of Secrets (Port 3000)',
+      chapterOrSceneLabel: 'Turn 01 — The Container of Secrets (Port 3000)',
+      storyIsPrivate: false,
+      createdAtMs: SEED_NOW - 1000 * 60 * 60 * 1,
+      updatedAtMs: SEED_NOW - 1000 * 60 * 60 * 1,
+    },
+  ],
+  'pub-cyberpunk-2144': [
+    {
+      id: 'cmt-seed-cyber-1',
+      storyId: 'pub-cyberpunk-2144',
+      authorUid: 'reader-netrunner-zero',
+      authorName: 'Zero-Cool Netrunner',
+      body: 'The rain-slicked noodle bar atmosphere and the quantum drive handover give off classic cyberpunk noir vibes. Brilliant opening!',
+      targetType: 'scene',
+      targetId: UNIVERSE_TEMPLATES[4]?.starterProject.turns[0]?.id ?? 'turn-cyber-1',
+      targetLabel: 'Turn 01 — The Rain at Pier 12',
+      chapterOrSceneLabel: 'Turn 01 — The Rain at Pier 12',
+      storyIsPrivate: false,
+      createdAtMs: SEED_NOW - 1000 * 60 * 60 * 3,
+      updatedAtMs: SEED_NOW - 1000 * 60 * 60 * 3,
     },
   ],
 };
@@ -347,7 +381,14 @@ export function buildMergedPublicStoryIndex(params: {
       commentCount: Math.max(existing?.commentCount ?? 0, localComments.length),
       isLocalSeed: existing?.isLocalSeed,
     });
-    map.set(publicId, derived);
+    map.set(publicId, {
+      ...derived,
+      megaKudosCount: existing?.megaKudosCount ?? derived.megaKudosCount,
+      reactionCounts: existing?.reactionCounts ?? derived.reactionCounts,
+      commentModerationEnabled:
+        existing?.commentModerationEnabled ?? derived.commentModerationEnabled,
+      storyMembers: existing?.storyMembers ?? derived.storyMembers,
+    });
   }
 
   return Array.from(map.values())

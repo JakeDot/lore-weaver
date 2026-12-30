@@ -321,7 +321,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
           Chapter Organization
         </h1>
         <p className="text-sm text-[#4B5563] dark:text-[#CBD5E1] mt-1.5 max-w-2xl">
-          Select and merge multiple story blurbs into cohesive chapters, reorder scenes, and download your manuscript as PDF or HTML with prompts preserved.
+          Select and merge multiple turns into cohesive chapters, reorder turns, and download your manuscript as PDF or HTML with prompts preserved.
         </p>
       </div>
 
@@ -406,7 +406,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                           />
                           <div className="min-w-0 flex-1">
                             <p className="text-xs font-mono tabular-nums text-[#6B7280] dark:text-[#94A3B8]">
-                              Scene {String(turn.turnNumber).padStart(2, '0')} · {turn.inStoryTime}
+                              Turn {String(turn.turnNumber).padStart(2, '0')} · {turn.inStoryTime}
                             </p>
                             <p className="text-sm font-semibold text-[#111827] dark:text-[#F1F5F9] mt-0.5">
                               {turn.sceneTitle}
@@ -430,11 +430,11 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                                 prev === turn.id ? null : turn.id,
                               )
                             }
-                            aria-label={`Delete scene ${turn.turnNumber}`}
+                            aria-label={`Delete turn ${turn.turnNumber}`}
                             title={
                               project.turns.length <= 1
-                                ? 'A story must keep at least one scene'
-                                : `Delete Scene ${String(turn.turnNumber).padStart(2, '0')}`
+                                ? 'A story must keep at least one turn'
+                                : `Delete Turn ${String(turn.turnNumber).padStart(2, '0')}`
                             }
                             className="p-1.5 mt-0.5 text-[#6B7280] dark:text-[#94A3B8] hover:text-[#DC2626] dark:hover:text-[#FCA5A5] hover:bg-[#FEF2F2] dark:hover:bg-[#450A0A]/45 rounded-md disabled:opacity-35 shrink-0 cursor-pointer disabled:cursor-not-allowed"
                           >
@@ -447,11 +447,11 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                         project.turns.length > 1 && (
                           <div
                             role="alertdialog"
-                            aria-label={`Confirm delete scene ${turn.turnNumber}`}
+                            aria-label={`Confirm delete turn ${turn.turnNumber}`}
                             className="mt-2 ml-7 px-3 py-2 bg-[#FEF2F2] dark:bg-[#450A0A]/45 border border-[#FECACA] dark:border-[#7F1D1D]/70 rounded-lg flex flex-wrap items-center justify-between gap-2"
                           >
                             <span className="text-xs text-[#991B1B] dark:text-[#FCA5A5]">
-                              Delete Scene {String(turn.turnNumber).padStart(2, '0')}?
+                              Delete Turn {String(turn.turnNumber).padStart(2, '0')}?
                             </span>
                             <div className="flex flex-wrap items-center gap-1.5">
                               <button
@@ -470,7 +470,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                                     prev.filter((id) => id !== turn.id),
                                   );
                                   onDeleteScene(turn.id);
-                                  setSaveToast(`Deleted Scene ${num}`);
+                                  setSaveToast(`Deleted Turn ${num}`);
                                   setTimeout(() => setSaveToast(null), 2600);
                                 }}
                                 className="px-2 py-1 text-xs font-medium text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded-md whitespace-nowrap cursor-pointer"
@@ -680,7 +680,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                           )
                         }
                         aria-label={`Delete chapter ${chapter.title}`}
-                        title="Delete chapter wrapper (keeps all underlying scenes)"
+                        title="Delete chapter wrapper (keeps all underlying turns)"
                         className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#6B7280] dark:text-[#94A3B8] hover:text-[#DC2626] dark:hover:text-[#FCA5A5] hover:bg-[#FEF2F2] dark:hover:bg-[#450A0A]/45 border border-neutral-200 dark:border-[#263042] hover:border-[#FECACA] dark:hover:border-[#991B1B] rounded-md whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -843,7 +843,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                       className="px-4 py-3 bg-[#FEF2F2] dark:bg-[#450A0A]/45 border border-[#FECACA] dark:border-[#7F1D1D]/70 rounded-lg flex flex-wrap items-center justify-between gap-3"
                     >
                       <p className="text-sm text-[#991B1B] dark:text-[#FCA5A5]">
-                        Delete <span className="font-semibold">Chapter {String(chapter.chapterNumber).padStart(2, '0')}: {chapter.title}</span>? All underlying scenes will be preserved as ungrouped scenes.
+                        Delete <span className="font-semibold">Chapter {String(chapter.chapterNumber).padStart(2, '0')}: {chapter.title}</span>? All underlying turns will be preserved as ungrouped turns.
                       </p>
                       <div className="flex flex-wrap items-center gap-2">
                         <button
@@ -863,7 +863,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                             } else {
                               handleUngroupChapter(chapter.id);
                             }
-                            setSaveToast(`Deleted ${title}. Scenes preserved as ungrouped scenes.`);
+                            setSaveToast(`Deleted ${title}. Turns preserved as ungrouped turns.`);
                             setTimeout(() => setSaveToast(null), 2800);
                           }}
                           className="px-3 py-1.5 text-xs font-medium text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded-lg whitespace-nowrap cursor-pointer"
@@ -929,7 +929,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                             : 'text-[#6B7280] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F8FAFC]'
                         }`}
                       >
-                        Blurbs &amp; Prompts ({chTurns.length})
+                        Turns &amp; Prompts ({chTurns.length})
                       </button>
                     </div>
                   </div>
@@ -959,7 +959,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                             <div className="py-1">
                               <IllustrationFigure
                                 illustration={turn.illustration}
-                                fallbackAlt={`Scene ${String(turn.turnNumber).padStart(2, '0')} — ${turn.sceneTitle}`}
+                                fallbackAlt={`Turn ${String(turn.turnNumber).padStart(2, '0')} — ${turn.sceneTitle}`}
                                 compact
                               />
                             </div>
@@ -994,12 +994,12 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                             <SceneInlineEditor
                               turn={turn}
                               openingPremise={project.premise}
-                              contextHint={`${project.universe}. Scene ${turn.turnNumber}: ${turn.sceneTitle}`}
+                              contextHint={`${project.universe}. Turn ${turn.turnNumber}: ${turn.sceneTitle}`}
                               onSave={(updatedTurn) => {
                                 onCorrectTurn(updatedTurn);
                                 setEditingTurnId(null);
                                 setSaveToast(
-                                  `Saved edits to Scene ${String(updatedTurn.turnNumber).padStart(2, '0')}`,
+                                  `Saved new version of Turn ${String(updatedTurn.turnNumber).padStart(2, '0')}`,
                                 );
                                 setTimeout(() => setSaveToast(null), 2600);
                               }}
@@ -1009,7 +1009,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                             <>
                               <div className="flex flex-wrap items-start justify-between gap-2">
                                 <p className="text-xs font-mono tabular-nums text-[#6B7280] dark:text-[#94A3B8] min-w-0 flex-1">
-                                  Scene {String(turn.turnNumber).padStart(2, '0')} · {turn.sceneTitle} ·{' '}
+                                  Turn {String(turn.turnNumber).padStart(2, '0')} · {turn.sceneTitle} ·{' '}
                                   {turn.location}
                                 </p>
                                 <div className="flex flex-wrap items-center gap-1 shrink-0">
@@ -1019,8 +1019,8 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                                       onClick={() =>
                                         setIllustrationTarget({ kind: 'scene', turn })
                                       }
-                                      aria-label={`Illustrate scene ${turn.turnNumber}`}
-                                      title="Illustrate scene"
+                                      aria-label={`Illustrate turn ${turn.turnNumber}`}
+                                      title="Illustrate turn"
                                       className={`p-1 ${
                                         turn.illustration
                                           ? 'text-[#1D4ED8] dark:text-[#60A5FA]'
@@ -1034,8 +1034,8 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                                     <button
                                       type="button"
                                       onClick={() => setEditingTurnId(turn.id)}
-                                      aria-label={`Edit scene ${turn.turnNumber} prompt or output`}
-                                      title="Edit scene prompt or output"
+                                      aria-label={`Edit turn ${turn.turnNumber} prompt or output`}
+                                      title="Edit turn prompt or output"
                                       className="p-1 text-[#6B7280] dark:text-[#94A3B8] hover:text-[#1D4ED8] dark:hover:text-[#93C5FD]"
                                     >
                                       <Pencil className="w-3.5 h-3.5" />
@@ -1047,7 +1047,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                                     onClick={() =>
                                       handleReorderTurnInChapter(chapter.id, turn.id, -1)
                                     }
-                                    aria-label="Move blurb up"
+                                    aria-label="Move turn up"
                                     className="p-1 text-[#6B7280] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F8FAFC] disabled:opacity-30"
                                   >
                                     <ArrowUp className="w-3.5 h-3.5" />
@@ -1058,7 +1058,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                                     onClick={() =>
                                       handleReorderTurnInChapter(chapter.id, turn.id, 1)
                                     }
-                                    aria-label="Move blurb down"
+                                    aria-label="Move turn down"
                                     className="p-1 text-[#6B7280] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F8FAFC] disabled:opacity-30"
                                   >
                                     <ArrowDown className="w-3.5 h-3.5" />
@@ -1068,8 +1068,8 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                                     onClick={() =>
                                       handleRemoveTurnFromChapter(chapter.id, turn.id)
                                     }
-                                    aria-label="Remove blurb from chapter"
-                                    title="Remove from chapter (keeps scene in story)"
+                                    aria-label="Remove turn from chapter"
+                                    title="Remove from chapter (keeps turn in story)"
                                     className="p-1 text-[#6B7280] dark:text-[#94A3B8] hover:text-[#111827] dark:hover:text-[#F8FAFC]"
                                   >
                                     <Unlink className="w-3.5 h-3.5" />
@@ -1083,11 +1083,11 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                                           prev === turn.id ? null : turn.id,
                                         )
                                       }
-                                      aria-label={`Delete scene ${turn.turnNumber}`}
+                                      aria-label={`Delete turn ${turn.turnNumber}`}
                                       title={
                                         project.turns.length <= 1
-                                          ? 'A story must keep at least one scene'
-                                          : `Delete Scene ${String(turn.turnNumber).padStart(2, '0')} permanently`
+                                          ? 'A story must keep at least one turn'
+                                          : `Delete Turn ${String(turn.turnNumber).padStart(2, '0')} permanently`
                                       }
                                       className="p-1 text-[#6B7280] dark:text-[#94A3B8] hover:text-[#DC2626] dark:hover:text-[#FCA5A5] disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
                                     >
@@ -1101,11 +1101,11 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                                 project.turns.length > 1 && (
                                   <div
                                     role="alertdialog"
-                                    aria-label={`Confirm delete scene ${turn.turnNumber}`}
+                                    aria-label={`Confirm delete turn ${turn.turnNumber}`}
                                     className="px-3 py-2 bg-[#FEF2F2] dark:bg-[#450A0A]/45 border border-[#FECACA] dark:border-[#7F1D1D]/70 rounded-lg flex flex-wrap items-center justify-between gap-2"
                                   >
                                     <span className="text-xs text-[#991B1B] dark:text-[#FCA5A5]">
-                                      Delete Scene {String(turn.turnNumber).padStart(2, '0')} permanently?
+                                      Delete Turn {String(turn.turnNumber).padStart(2, '0')} permanently?
                                     </span>
                                     <div className="flex flex-wrap items-center gap-1.5">
                                       <button
@@ -1121,7 +1121,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                                           const num = String(turn.turnNumber).padStart(2, '0');
                                           setConfirmDeleteSceneId(null);
                                           onDeleteScene(turn.id);
-                                          setSaveToast(`Deleted Scene ${num}`);
+                                          setSaveToast(`Deleted Turn ${num}`);
                                           setTimeout(() => setSaveToast(null), 2600);
                                         }}
                                         className="px-2 py-1 text-xs font-medium text-white bg-[#DC2626] hover:bg-[#B91C1C] rounded-md whitespace-nowrap cursor-pointer"
@@ -1137,7 +1137,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                               {turn.illustration && (
                                 <IllustrationFigure
                                   illustration={turn.illustration}
-                                  fallbackAlt={`Scene ${String(turn.turnNumber).padStart(2, '0')} — ${turn.sceneTitle}`}
+                                  fallbackAlt={`Turn ${String(turn.turnNumber).padStart(2, '0')} — ${turn.sceneTitle}`}
                                   compact
                                   onEdit={
                                     onUpdateTurnIllustration
@@ -1150,7 +1150,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                                       ? () => {
                                           onUpdateTurnIllustration(turn.id, null);
                                           setSaveToast(
-                                            `Removed illustration from Scene ${String(turn.turnNumber).padStart(2, '0')}`,
+                                            `Removed illustration from Turn ${String(turn.turnNumber).padStart(2, '0')}`,
                                           );
                                           setTimeout(() => setSaveToast(null), 2600);
                                         }
@@ -1458,8 +1458,8 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
             onUpdateTurnIllustration(turn.id, illustration);
             setSaveToast(
               illustration
-                ? `Saved illustration for Scene ${String(turn.turnNumber).padStart(2, '0')}`
-                : `Removed illustration from Scene ${String(turn.turnNumber).padStart(2, '0')}`,
+                ? `Saved illustration for Turn ${String(turn.turnNumber).padStart(2, '0')}`
+                : `Removed illustration from Turn ${String(turn.turnNumber).padStart(2, '0')}`,
             );
             setTimeout(() => setSaveToast(null), 2600);
           }

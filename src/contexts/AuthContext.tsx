@@ -1,6 +1,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
+  AdminStorySummary,
+  AdminUserSummary,
   CollaborationSession,
+  CommentModerationStatus,
   CommentTargetType,
   ModelThinkingLevel,
   PublicStoryWork,
@@ -8,12 +11,16 @@ import {
   ShareScope,
   StoryChapter,
   StoryComment,
+  StoryMember,
   StoryProject,
+  StoryRole,
   StorySubscription,
   StoryTurn,
   TtsVoiceName,
   UserCollection,
+  UserRole,
 } from '../types/story';
+import { StoryReactionKey, StoryReactionSummary } from '../utils/reactions';
 import { countStoryWords } from '../utils/ao3Tags';
 import { ApiError, apiRequest } from '../utils/api';
 import {
@@ -33,6 +40,7 @@ export interface AuthUser {
   displayName: string;
   username?: string;
   photoURL?: string;
+  role?: UserRole;
 }
 
 export interface UserSettings {
@@ -41,6 +49,7 @@ export interface UserSettings {
   username?: string;
   email: string;
   photoURL?: string;
+  role?: UserRole;
   preferredModel: string;
   thinkingLevel: ModelThinkingLevel;
   preferredVoice: TtsVoiceName;
@@ -70,6 +79,7 @@ export interface PublishShareInput {
 interface AuthContextValue {
   databaseConfigured: boolean;
   user: AuthUser | null;
+  isAdmin: boolean;
   authReady: boolean;
   isSigningIn: boolean;
   authError: string | null;
@@ -109,6 +119,27 @@ interface AuthContextValue {
   listPublicStories: () => Promise<PublicStoryWork[]>;
   fetchPublicStory: (publicId: string) => Promise<PublicStoryWork | null>;
   syncPublicStoryListing: (story: StoryProject) => Promise<PublicStoryWork | null>;
+  deletePublicStory: (publicId: string) => Promise<void>;
+  updatePublicStorySettings: (
+    publicId: string,
+    patch: { commentModerationEnabled: boolean },
+  ) => Promise<PublicStoryWork>;
+  listStoryMembers: (publicId: string) => Promise<StoryMember[]>;
+  assignStoryMember: (
+    publicId: string,
+    email: string,
+    role: StoryRole,
+  ) => Promise<StoryMember[]>;
+  removeStoryMember: (publicId: string, targetUid: string) => Promise<StoryMember[]>;
+  listAdminUsers: () => Promise<AdminUserSummary[]>;
+  updateAdminUserRole: (uid: string, role: UserRole) => Promise<AdminUserSummary>;
+  listAdminStories: () => Promise<AdminStorySummary[]>;
+  fetchAdminStory: (
+    ownerUid: string,
+    storyId: string,
+  ) => Promise<{ ownerUid: string; story: StoryProject }>;
+  updateAdminStory: (ownerUid: string, story: StoryProject) => Promise<StoryProject>;
+  deleteAdminStory: (ownerUid: string, storyId: string) => Promise<void>;
   listStoryComments: (publicId: string) => Promise<StoryComment[]>;
   addStoryComment: (
     publicId: string,
@@ -121,12 +152,26 @@ interface AuthContextValue {
       parentCommentId?: string;
     },
   ) => Promise<StoryComment>;
+  moderateStoryComment: (
+    publicId: string,
+    commentId: string,
+    status: CommentModerationStatus,
+  ) => Promise<StoryComment>;
   deleteStoryComment: (publicId: string, commentId: string) => Promise<void>;
   hasUserGivenKudo: (publicId: string, anonToken?: string) => Promise<boolean>;
   giveStoryKudo: (
     publicId: string,
     options?: { anonymous?: boolean; anonToken?: string },
   ) => Promise<number>;
+  getStoryReactions: (
+    publicId: string,
+    anonToken?: string,
+  ) => Promise<StoryReactionSummary>;
+  toggleStoryReaction: (
+    publicId: string,
+    reactionKey: StoryReactionKey,
+    options?: { anonymous?: boolean; anonToken?: string },
+  ) => Promise<StoryReactionSummary>;
   loadCollections: () => Promise<UserCollection[]>;
   upsertCollection: (collectionItem: UserCollection) => Promise<void>;
   deleteCollection: (collectionId: string) => Promise<void>;
@@ -432,15 +477,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           .map((id) => turnMap.get(id))
           .filter((t): t is StoryTurn => Boolean(t));
         if (chapterTurns.length === 0) {
-          throw new Error('This chapter has no scenes to share yet.');
+          throw new Error('This chapter has no turns to share yet.');
         }
         rawTurns = chapterTurns;
         rawChapters = [input.chapter];
       } else if (input.scope === 'scene') {
-        if (!input.turn) throw new Error('No scene selected to share.');
+        if (!input.turn) throw new Error('No turn selected to share.');
         targetId = input.turn.id.slice(0, 128);
         workTitle =
-          `Scene ${String(input.turn.turnNumber).padStart(2, '0')} — ${input.turn.sceneTitle}`.slice(
+          `Turn ${String(input.turn.turnNumber).padStart(2, '0')} — ${input.turn.sceneTitle}`.slice(
             0,
             200,
           );
@@ -785,6 +830,126 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [databaseConfigured, user, userSettings?.username],
   );
 
+  const deletePublicStory = useCallback(
+    async (publicId: string): Promise<void> => {
+      if (!databaseConfigured || !user) return;
+      const trimmed = publicId.trim();
+      if (!VALID_ID_RE.test(trimmed)) return;
+      await apiRequest('DELETE', `/api/public-stories/${encodeURIComponent(trimmed)}`);
+    },
+    [databaseConfigured, user],
+  );
+
+  const updatePublicStorySettings = useCallback(
+    async (
+      publicId: string,
+      patch: { commentModerationEnabled: boolean },
+    ): Promise<PublicStoryWork> => {
+      const data = await apiRequest<{ story: PublicStoryWork }>(
+        'PATCH',
+        `/api/public-stories/${encodeURIComponent(publicId.trim())}/settings`,
+        patch,
+      );
+      return data.story;
+    },
+    [],
+  );
+
+  const listStoryMembers = useCallback(
+    async (publicId: string): Promise<StoryMember[]> => {
+      if (!databaseConfigured || !user) return [];
+      const data = await apiRequest<{ members: StoryMember[] }>(
+        'GET',
+        `/api/public-stories/${encodeURIComponent(publicId.trim())}/members`,
+      );
+      return Array.isArray(data.members) ? data.members : [];
+    },
+    [databaseConfigured, user],
+  );
+
+  const assignStoryMember = useCallback(
+    async (publicId: string, email: string, role: StoryRole): Promise<StoryMember[]> => {
+      const data = await apiRequest<{ members: StoryMember[] }>(
+        'POST',
+        `/api/public-stories/${encodeURIComponent(publicId.trim())}/members`,
+        { email, role },
+      );
+      return Array.isArray(data.members) ? data.members : [];
+    },
+    [],
+  );
+
+  const removeStoryMember = useCallback(
+    async (publicId: string, targetUid: string): Promise<StoryMember[]> => {
+      const data = await apiRequest<{ members: StoryMember[] }>(
+        'DELETE',
+        `/api/public-stories/${encodeURIComponent(publicId.trim())}/members/${encodeURIComponent(targetUid.trim())}`,
+      );
+      return Array.isArray(data.members) ? data.members : [];
+    },
+    [],
+  );
+
+  const listAdminUsers = useCallback(async (): Promise<AdminUserSummary[]> => {
+    if (!databaseConfigured || !user || user.role !== 'admin') return [];
+    const data = await apiRequest<{ users: AdminUserSummary[] }>('GET', '/api/admin/users');
+    return Array.isArray(data.users) ? data.users : [];
+  }, [databaseConfigured, user]);
+
+  const updateAdminUserRole = useCallback(
+    async (uid: string, role: UserRole): Promise<AdminUserSummary> => {
+      const data = await apiRequest<{ user: AdminUserSummary }>(
+        'PATCH',
+        `/api/admin/users/${encodeURIComponent(uid)}/role`,
+        { role },
+      );
+      return data.user;
+    },
+    [],
+  );
+
+  const listAdminStories = useCallback(async (): Promise<AdminStorySummary[]> => {
+    if (!databaseConfigured || !user || user.role !== 'admin') return [];
+    const data = await apiRequest<{ stories: AdminStorySummary[] }>('GET', '/api/admin/stories');
+    return Array.isArray(data.stories) ? data.stories : [];
+  }, [databaseConfigured, user]);
+
+  const fetchAdminStory = useCallback(
+    async (
+      ownerUid: string,
+      storyId: string,
+    ): Promise<{ ownerUid: string; story: StoryProject }> => {
+      return apiRequest<{ ownerUid: string; story: StoryProject }>(
+        'GET',
+        `/api/admin/stories/${encodeURIComponent(ownerUid)}/${encodeURIComponent(storyId)}`,
+      );
+    },
+    [],
+  );
+
+  const updateAdminStory = useCallback(
+    async (ownerUid: string, story: StoryProject): Promise<StoryProject> => {
+      const safeStory = sanitizeStoryForServer(story);
+      const data = await apiRequest<{ story: StoryProject }>(
+        'PUT',
+        `/api/admin/stories/${encodeURIComponent(ownerUid)}/${encodeURIComponent(safeStory.id)}`,
+        { story: safeStory },
+      );
+      return data.story;
+    },
+    [],
+  );
+
+  const deleteAdminStory = useCallback(
+    async (ownerUid: string, storyId: string): Promise<void> => {
+      await apiRequest(
+        'DELETE',
+        `/api/admin/stories/${encodeURIComponent(ownerUid)}/${encodeURIComponent(storyId)}`,
+      );
+    },
+    [],
+  );
+
   const listStoryComments = useCallback(
     async (publicId: string): Promise<StoryComment[]> => {
       if (!databaseConfigured) return [];
@@ -830,6 +995,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return data.comment;
     },
     [databaseConfigured, user],
+  );
+
+  const moderateStoryComment = useCallback(
+    async (
+      publicId: string,
+      commentId: string,
+      status: CommentModerationStatus,
+    ): Promise<StoryComment> => {
+      const data = await apiRequest<{ comment: StoryComment }>(
+        'PATCH',
+        `/api/public-stories/${encodeURIComponent(publicId.trim())}/comments/${encodeURIComponent(commentId.trim())}/moderation`,
+        { status },
+      );
+      return data.comment;
+    },
+    [],
   );
 
   const deleteStoryComment = useCallback(
@@ -882,6 +1063,53 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         },
       );
       return data.kudosCount;
+    },
+    [databaseConfigured, user],
+  );
+
+  const getStoryReactions = useCallback(
+    async (publicId: string, anonToken?: string): Promise<StoryReactionSummary> => {
+      if (!databaseConfigured) {
+        return { counts: {}, myReactions: [], megaKudosCount: 0 };
+      }
+      const trimmed = publicId.trim();
+      if (!VALID_ID_RE.test(trimmed)) {
+        return { counts: {}, myReactions: [], megaKudosCount: 0 };
+      }
+      const params = new URLSearchParams();
+      if (anonToken) params.set('anonToken', anonToken);
+      const query = params.toString() ? `?${params.toString()}` : '';
+      try {
+        return await apiRequest<StoryReactionSummary>(
+          'GET',
+          `/api/public-stories/${encodeURIComponent(trimmed)}/reactions${query}`,
+        );
+      } catch {
+        return { counts: {}, myReactions: [], megaKudosCount: 0 };
+      }
+    },
+    [databaseConfigured],
+  );
+
+  const toggleStoryReaction = useCallback(
+    async (
+      publicId: string,
+      reactionKey: StoryReactionKey,
+      options?: { anonymous?: boolean; anonToken?: string },
+    ): Promise<StoryReactionSummary> => {
+      if (!databaseConfigured) {
+        throw new Error(DB_UNCONFIGURED_MSG);
+      }
+      const trimmed = publicId.trim();
+      return apiRequest<StoryReactionSummary>(
+        'POST',
+        `/api/public-stories/${encodeURIComponent(trimmed)}/reactions`,
+        {
+          reactionKey,
+          anonymous: options?.anonymous === true || !user,
+          anonToken: options?.anonToken,
+        },
+      );
     },
     [databaseConfigured, user],
   );
@@ -947,11 +1175,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const clearAuthError = useCallback(() => setAuthError(null), []);
   const clearSyncError = useCallback(() => setSyncError(null), []);
 
+  const isAdmin = user?.role === 'admin';
+
   return (
     <AuthContext.Provider
       value={{
         databaseConfigured,
         user,
+        isAdmin,
         authReady,
         isSigningIn,
         authError,
@@ -978,11 +1209,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         listPublicStories,
         fetchPublicStory,
         syncPublicStoryListing,
+        deletePublicStory,
+        updatePublicStorySettings,
+        listStoryMembers,
+        assignStoryMember,
+        removeStoryMember,
+        listAdminUsers,
+        updateAdminUserRole,
+        listAdminStories,
+        fetchAdminStory,
+        updateAdminStory,
+        deleteAdminStory,
         listStoryComments,
         addStoryComment,
+        moderateStoryComment,
         deleteStoryComment,
         hasUserGivenKudo,
         giveStoryKudo,
+        getStoryReactions,
+        toggleStoryReaction,
         loadCollections,
         upsertCollection,
         deleteCollection,

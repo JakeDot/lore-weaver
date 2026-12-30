@@ -47,7 +47,7 @@ export const StoryTurnSearchBar: React.FC<StoryTurnSearchBarProps> = ({
 
   return (
     <section
-      aria-label="Search and jump to story scenes"
+      aria-label="Search and jump to story turns"
       className="bg-white dark:bg-[#111827] border border-neutral-200 dark:border-[#263042] rounded-xl p-4 sm:p-5 space-y-3"
     >
       <div className="flex flex-col md:flex-row md:items-center gap-2.5">
@@ -63,8 +63,8 @@ export const StoryTurnSearchBar: React.FC<StoryTurnSearchBarProps> = ({
             value={query}
             onChange={(e) => onQueryChange(e.target.value)}
             onKeyDown={handleSearchKeyDown}
-            placeholder="Search scenes by number (#2), title, keyword, or character..."
-            aria-label="Search scenes by number, title, keyword, or character"
+            placeholder="Search turns by number (#2), title, keyword, or character..."
+            aria-label="Search turns by number, title, keyword, or character"
             className="w-full pl-9 pr-9 py-2 text-sm text-[#111827] dark:text-[#F1F5F9] placeholder:text-[#6B7280] dark:placeholder:text-[#64748B] bg-[#F8FAFC] dark:bg-[#161E2E] border border-neutral-200 dark:border-[#263042] rounded-lg focus:outline-none focus:bg-white dark:focus:bg-[#111827] focus:ring-2 focus:ring-[#1D4ED8] dark:focus:ring-[#60A5FA] focus:border-[#1D4ED8] dark:focus:border-[#60A5FA] transition-colors"
           />
           {query && (
@@ -90,7 +90,7 @@ export const StoryTurnSearchBar: React.FC<StoryTurnSearchBarProps> = ({
               id="story-turn-character-filter"
               value={characterFilter}
               onChange={(e) => onCharacterFilterChange(e.target.value)}
-              aria-label="Filter scenes by character"
+              aria-label="Filter turns by character"
               className="w-full pl-8 pr-7 py-2 text-xs font-medium text-[#111827] dark:text-[#F1F5F9] bg-white dark:bg-[#111827] border border-neutral-200 dark:border-[#263042] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] dark:focus:ring-[#60A5FA] focus:border-[#1D4ED8] dark:focus:border-[#60A5FA]"
             >
               <option value="">All characters</option>
@@ -102,7 +102,7 @@ export const StoryTurnSearchBar: React.FC<StoryTurnSearchBarProps> = ({
             </select>
           </div>
 
-          {/* Direct Jump-to-Scene Dropdown */}
+          {/* Direct Jump-to-Turn Dropdown */}
           <div className="flex-1 min-w-0 sm:flex-initial sm:min-w-[170px]">
             <select
               id="story-turn-jump-select"
@@ -112,13 +112,13 @@ export const StoryTurnSearchBar: React.FC<StoryTurnSearchBarProps> = ({
                   onJumpToTurn(e.target.value);
                 }
               }}
-              aria-label="Jump directly to scene"
+              aria-label="Jump directly to turn"
               className="w-full px-3 py-2 text-xs font-medium text-[#111827] dark:text-[#F1F5F9] bg-white dark:bg-[#111827] border border-neutral-200 dark:border-[#263042] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1D4ED8] dark:focus:ring-[#60A5FA] focus:border-[#1D4ED8] dark:focus:border-[#60A5FA]"
             >
-              <option value="">Jump to scene ({totalTurns})...</option>
+              <option value="">Jump to turn ({totalTurns})...</option>
               {turns.map((turn) => (
                 <option key={turn.id} value={turn.id}>
-                  Scene {String(turn.turnNumber).padStart(2, '0')} — {turn.sceneTitle}
+                  Turn {String(turn.turnNumber).padStart(2, '0')} — {turn.sceneTitle}
                 </option>
               ))}
             </select>
@@ -132,7 +132,7 @@ export const StoryTurnSearchBar: React.FC<StoryTurnSearchBarProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-[#4B5563] dark:text-[#CBD5E1] font-mono tabular-nums">
               {matches.length} of {totalTurns}{' '}
-              {totalTurns === 1 ? 'scene' : 'scenes'} match
+              {totalTurns === 1 ? 'turn' : 'turns'} match
               {characterFilter && (
                 <>
                   {' '}
@@ -185,7 +185,7 @@ export const StoryTurnSearchBar: React.FC<StoryTurnSearchBarProps> = ({
 
           {matches.length > 0 && (
             <div
-              aria-label="Matching scenes quick jump"
+              aria-label="Matching turns quick jump"
               className="flex flex-wrap items-center gap-1.5"
             >
               {matches.map(({ turn, reasons }) => (
@@ -193,7 +193,7 @@ export const StoryTurnSearchBar: React.FC<StoryTurnSearchBarProps> = ({
                   key={turn.id}
                   type="button"
                   onClick={() => onJumpToTurn(turn.id)}
-                  title={`Jump to Scene ${String(turn.turnNumber).padStart(2, '0')}: ${turn.sceneTitle}${
+                  title={`Jump to Turn ${String(turn.turnNumber).padStart(2, '0')}: ${turn.sceneTitle}${
                     reasons.length > 0 ? ` (${reasons.join(', ')})` : ''
                   }`}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs text-[#111827] dark:text-[#F1F5F9] bg-[#F8FAFC] dark:bg-[#161E2E] hover:bg-[#EFF6FF] dark:hover:bg-[#172554]/60 border border-neutral-200 dark:border-[#263042] hover:border-[#BFDBFE] dark:hover:border-[#3B82F6]/70 rounded-lg transition-colors max-w-full"

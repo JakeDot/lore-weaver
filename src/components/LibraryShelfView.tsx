@@ -58,7 +58,7 @@ export const LibraryShelfView: React.FC<LibraryShelfViewProps> = ({
               No story subscriptions yet
             </p>
             <p className="text-xs text-[#6B7280] dark:text-[#94A3B8] max-w-md mx-auto">
-              Subscribe to any story in the Story Index or Reader view to track new scenes and chapters.
+              Subscribe to any story in the Story Index or Reader view to track new turns and chapters.
             </p>
           </div>
         ) : (
@@ -83,13 +83,13 @@ export const LibraryShelfView: React.FC<LibraryShelfViewProps> = ({
                       </button>
                       {newTurns > 0 && (
                         <span className="text-xs font-medium text-[#1D4ED8] dark:text-[#60A5FA]">
-                          · +{newTurns} new {newTurns === 1 ? 'scene' : 'scenes'}
+                          · +{newTurns} new {newTurns === 1 ? 'turn' : 'turns'}
                         </span>
                       )}
                     </div>
                     <p className="text-xs text-[#6B7280] dark:text-[#94A3B8]">
                       by {live?.authorName || sub.authorName} · {currentTurns}{' '}
-                      {currentTurns === 1 ? 'scene' : 'scenes'} · Subscribed{' '}
+                      {currentTurns === 1 ? 'turn' : 'turns'} · Subscribed{' '}
                       {new Date(sub.subscribedAtMs).toLocaleDateString()}
                     </p>
                   </div>
