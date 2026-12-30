@@ -1,11 +1,11 @@
-import {
+import type {
   SavePoint,
   StoryProject,
   StorySnapshot,
   StoryTurn,
   StoryTurnVersion,
   TurnVersionSource,
-} from '../types/story';
+} from '../types/story.ts';
 
 const MAX_TURN_VERSIONS = 30;
 const MAX_TOTAL_SAVE_POINTS = 50;

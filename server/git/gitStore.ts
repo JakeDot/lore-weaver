@@ -2,9 +2,9 @@ import { Binary, Db, GridFSBucket, ObjectId } from 'mongodb';
 import type { DataStore } from '../mongoStore.ts';
 import {
   GIT_HASH_RE,
-  GitObjectType,
+  type GitObjectType,
   hashGitObject,
-  StoredGitObject,
+  type StoredGitObject,
 } from './gitProtocol.ts';
 
 export type GitVisibility = 'public' | 'private';
