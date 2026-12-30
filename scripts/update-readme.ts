@@ -321,7 +321,7 @@ Centralized Studio Settings behind the gear icon for narrative Gemini model sele
   - Threaded comments and sub-comments anchor to \`story\`, \`chapter\`, or \`scene\`: scene comments roll up into chapters, and chapter + scene comments roll up into the full story view.
 - **Snape CLI Community Access**:
   - Browser device-code sign-in supports Google and email/password accounts without exposing account passwords to the terminal.
-  - Discover public stories, fetch comments, and read or post target-scoped comments, kudos, and reactions for stories, chapters, and turns; turn targets map to the API's \`scene\` type.
+  - Discover public stories, post Playground turns as guests or signed-in users, fetch comments, and read or post target-scoped comments, kudos, and reactions. Community targets include stories, chapters, and turns (API \`scene\`); guest turns can use an optional password-backed tripcode.
 - **Open Community Playground**:
   - A built-in shared story lets guests and signed-in readers append attributed turns. Posts are public, limited to 5,000 characters, and protected by the server's request rate limits.
 - **Collections & Story Subscriptions (\`LibraryShelfView\`)**:

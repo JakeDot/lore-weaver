@@ -123,7 +123,7 @@ interface AuthContextValue {
   fetchPublicStory: (publicId: string) => Promise<PublicStoryWork | null>;
   addPlaygroundTurn: (
     publicId: string,
-    payload: { sceneTitle: string; body: string },
+    payload: { sceneTitle: string; body: string; password?: string },
   ) => Promise<PublicStoryWork>;
   syncPublicStoryListing: (story: StoryProject) => Promise<PublicStoryWork | null>;
   deletePublicStory: (publicId: string) => Promise<void>;
@@ -818,7 +818,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const addPlaygroundTurn = useCallback(
     async (
       publicId: string,
-      payload: { sceneTitle: string; body: string },
+      payload: { sceneTitle: string; body: string; password?: string },
     ): Promise<PublicStoryWork> => {
       if (!databaseConfigured) {
         throw new Error('The Playground requires a configured Lore Weaver server.');

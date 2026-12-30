@@ -565,9 +565,25 @@ describe('MongoDB GridFS binary storage & streamlined chapter illustration evalu
 
     const story = await store.getPublicStory(PLAYGROUND_STORY_ID);
     expect(story?.turns.map((turn) => turn.turnNumber)).toEqual([1, 2, 3]);
-    expect(story?.turns.slice(1).map((turn) => turn.authorName)).toEqual(['Guest', 'Guest']);
+    const ipGuestNames = story?.turns.slice(1).map((turn) => turn.authorName) ?? [];
+    expect(ipGuestNames[0]).toMatch(/^Guest![a-f0-9]{10}$/);
+    expect(ipGuestNames[1]).toBe(ipGuestNames[0]);
     expect(story?.turns.slice(1).map((turn) => turn.prose[0])).toEqual(
       expect.arrayContaining(['First public continuation.', 'Second public continuation.']),
     );
+
+    const passwordTurn = async (text: string) =>
+      fetch(`${baseUrl}/api/public-stories/${PLAYGROUND_STORY_ID}/turns`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ body: text, password: 'a stable guest phrase' }),
+      });
+    expect((await passwordTurn('Tripcode turn one.')).status).toBe(201);
+    expect((await passwordTurn('Tripcode turn two.')).status).toBe(201);
+    const updatedStory = await store.getPublicStory(PLAYGROUND_STORY_ID);
+    const tripcodeTurns = updatedStory?.turns.slice(-2) ?? [];
+    expect(tripcodeTurns[0]?.authorName).toMatch(/^Guest!![a-f0-9]{10}$/);
+    expect(tripcodeTurns[1]?.authorName).toBe(tripcodeTurns[0]?.authorName);
+    expect(JSON.stringify(updatedStory)).not.toContain('a stable guest phrase');
   }, 30_000);
 });

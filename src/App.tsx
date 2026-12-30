@@ -2120,7 +2120,7 @@ export default function App() {
 
   const handlePostPlaygroundTurn = async (
     publicId: string,
-    payload: { sceneTitle: string; body: string },
+    payload: { sceneTitle: string; body: string; password?: string },
   ) => {
     const updatedStory = await addPlaygroundTurn(publicId, payload);
     setCloudPublicStories((prev) =>

@@ -1258,7 +1258,11 @@ snape_api_request() {
     https://*|http://*) ;;
     *) printf 'Invalid server URL: expected http:// or https://\n' >&2; return 2 ;;
   esac
-  snape_load_token
+  if [ "${SNAPE_FORCE_GUEST:-0}" = "1" ]; then
+    SNAPE_ACCESS_TOKEN=""
+  else
+    snape_load_token
+  fi
   local -a args
   args=(--silent --show-error --connect-timeout 10 --max-time 30 -X "$method" -H 'Accept: application/json')
   if [ -n "$SNAPE_ACCESS_TOKEN" ]; then
@@ -1395,18 +1399,75 @@ if "--json" in sys.argv: print(json.dumps(d,indent=2))
 else:
  [print("%s\\t%s\\t%s" % (s.get("id",""),s.get("title","Untitled"),s.get("authorName",""))) for s in stories]' "$@"
       ;;
-    comment|comments|kudos|reactions)
+    comment|comments|kudos|reactions|turn)
       case "$public_id" in
         *[!A-Za-z0-9_-]*|'') printf 'A valid public story ID is required.\n' >&2; return 2 ;;
       esac
       shift
-      snape_community_resource_command "$action" "$public_id" "$@"
+      if [ "$action" = turn ]; then
+        snape_community_turn_command "$public_id" "$@"
+      else
+        snape_community_resource_command "$action" "$public_id" "$@"
+      fi
       ;;
     *)
-      printf 'Usage: snape community stories | comments <id> | comment <id> <text> | kudos <id> [give] | reactions <id> [toggle KEY]\n' >&2
+      printf 'Usage: snape community stories | turn <id> <text> [--title TITLE] [--guest] [--password PASSWORD] | comments <id> | comment <id> <text> | kudos <id> [give] | reactions <id> [toggle KEY]\n' >&2
       return 2
       ;;
   esac
+}
+
+snape_community_turn_command() {
+  local public_id="$1" title="" text="" password="" as_json=0 force_guest=0 payload response
+  shift
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --title)
+        [ "$#" -ge 2 ] || { printf 'Missing value for --title.\n' >&2; return 2; }
+        title="$2"
+        shift 2
+        ;;
+      --password)
+        [ "$#" -ge 2 ] || { printf 'Missing value for --password.\n' >&2; return 2; }
+        password="$2"
+        force_guest=1
+        shift 2
+        ;;
+      --guest)
+        force_guest=1
+        shift
+        ;;
+      --json)
+        as_json=1
+        shift
+        ;;
+      --*)
+        printf 'Unknown turn option: %s\n' "$1" >&2
+        return 2
+        ;;
+      *)
+        text="${text}${text:+ }$1"
+        shift
+        ;;
+    esac
+  done
+  [ -n "$text" ] || {
+    printf 'Usage: snape community turn <public-story-id> <text> [--title TITLE] [--guest] [--password PASSWORD]\n' >&2
+    return 2
+  }
+  payload="$(python3 -c 'import json,sys; data={"body":sys.argv[1],"sceneTitle":sys.argv[2]};
+if sys.argv[3]: data["password"]=sys.argv[3]
+print(json.dumps(data))' "$text" "$title" "$password")"
+  if [ "$force_guest" -eq 1 ]; then
+    response="$(SNAPE_FORCE_GUEST=1 snape_api_request POST "/api/public-stories/$public_id/turns" "$payload")" || return 1
+  else
+    response="$(snape_api_request POST "/api/public-stories/$public_id/turns" "$payload")" || return 1
+  fi
+  if [ "$as_json" -eq 1 ]; then
+    printf '%s\n' "$response" | python3 -m json.tool
+  else
+    printf '%s\n' "$response" | python3 -c 'import json,sys; story=json.load(sys.stdin).get("story",{}); turns=story.get("turns",[]); turn=turns[-1] if turns else {}; print("Posted turn %s: %s (by %s)" % (turn.get("turnNumber","?"),turn.get("sceneTitle","Untitled"),turn.get("authorName","Guest")))'
+  fi
 }
 
 snape_community_resource_command() {
@@ -2706,10 +2767,10 @@ function Invoke-SnapeAuth([string[]]$ArgsValue) {
 }
 
 function Invoke-SnapeCommunity([string[]]$ArgsValue) {
-  if (-not $ArgsValue.Length) { throw 'Usage: snape community stories|comments|comment|kudos|reactions ...' }
+  if (-not $ArgsValue.Length) { throw 'Usage: snape community stories|turn|comments|comment|kudos|reactions ...' }
   $action = $ArgsValue[0].ToLowerInvariant()
-  if ($action -notin @('stories', 'comments', 'comment', 'kudos', 'reactions')) {
-    throw 'Usage: snape community stories|comments|comment|kudos|reactions ...'
+  if ($action -notin @('stories', 'turn', 'comments', 'comment', 'kudos', 'reactions')) {
+    throw 'Usage: snape community stories|turn|comments|comment|kudos|reactions ...'
   }
   if ($action -eq 'stories') {
     $result = Invoke-SnapeApi 'GET' '/api/public-stories'
@@ -2717,6 +2778,38 @@ function Invoke-SnapeCommunity([string[]]$ArgsValue) {
     foreach ($story in $result.stories) {
       Write-Output ("{0}`t{1}`t{2}" -f $story.id, $story.title, $story.authorName)
     }
+    return
+  }
+
+  if ($action -eq 'turn') {
+    if ($ArgsValue.Length -lt 3) { throw 'Usage: snape community turn <public-story-id> "<text>" [--title TITLE] [--guest] [--password PASSWORD]' }
+    $publicId = $ArgsValue[1]
+    if ($publicId -notmatch '^[A-Za-z0-9_-]{1,128}$') { throw 'Invalid public story ID.' }
+    $bodyText = $ArgsValue[2]
+    $title = ''
+    $password = ''
+    $guest = $false
+    $json = $false
+    for ($i = 3; $i -lt $ArgsValue.Length; $i++) {
+      if ($ArgsValue[$i] -eq '--title' -and $i + 1 -lt $ArgsValue.Length) {
+        $i++
+        $title = $ArgsValue[$i]
+      }
+      elseif ($ArgsValue[$i] -eq '--password' -and $i + 1 -lt $ArgsValue.Length) {
+        $i++
+        $password = $ArgsValue[$i]
+        $guest = $true
+      }
+      elseif ($ArgsValue[$i] -eq '--guest') { $guest = $true }
+      elseif ($ArgsValue[$i] -eq '--json') { $json = $true }
+      else { throw "Unknown turn option: $($ArgsValue[$i])" }
+    }
+    $payload = @{ body = $bodyText; sceneTitle = $title }
+    if ($password) { $payload.password = $password }
+    $result = Invoke-SnapeApi 'POST' "/api/public-stories/$publicId/turns" $payload -Anonymous:$guest
+    if ($json) { $result | ConvertTo-Json -Depth 30; return }
+    $turn = $result.story.turns[-1]
+    Write-Output ("Posted turn {0}: {1} (by {2})" -f $turn.turnNumber, $turn.sceneTitle, $turn.authorName)
     return
   }
 

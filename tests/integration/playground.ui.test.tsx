@@ -47,12 +47,16 @@ describe('Playground story UI', () => {
     fireEvent.change(screen.getByLabelText(/Your contribution/), {
       target: { value: 'The door opened onto a starlit sea.' },
     });
+    fireEvent.change(screen.getByLabelText(/Guest ID password/), {
+      target: { value: 'a private tripcode password' },
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Post Turn' }));
 
     await waitFor(() => {
       expect(onPostTurn).toHaveBeenCalledWith(PLAYGROUND_STORY_ID, {
         sceneTitle: 'A new beginning',
         body: 'The door opened onto a starlit sea.',
+        password: 'a private tripcode password',
       });
     });
     expect(onChangeDisplayMode).toHaveBeenCalledWith('scene');

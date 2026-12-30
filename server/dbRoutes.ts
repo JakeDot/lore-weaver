@@ -136,6 +136,7 @@ export function registerDatabaseRoutes(
     optionalAuth: express.RequestHandler;
     requireAuth: express.RequestHandler;
     applyRateLimits: (heavy: boolean) => express.RequestHandler;
+    getClientIp: (req: express.Request) => string;
     googleClientId: string;
     verifyGoogleIdentityToken: (
       credential: string,
@@ -151,6 +152,7 @@ export function registerDatabaseRoutes(
     optionalAuth,
     requireAuth,
     applyRateLimits,
+    getClientIp,
     googleClientId,
     verifyGoogleIdentityToken,
   } = deps;
@@ -693,9 +695,17 @@ export function registerDatabaseRoutes(
       const text = typeof body.body === 'string' ? body.body.trim() : '';
       const sceneTitle =
         typeof body.sceneTitle === 'string' ? body.sceneTitle.trim() : '';
-      if (!text || text.length > 5000 || sceneTitle.length > 100) {
+      const guestPassword =
+        typeof body.password === 'string' ? body.password : undefined;
+      if (
+        !text ||
+        text.length > 5000 ||
+        sceneTitle.length > 100 ||
+        (body.password !== undefined &&
+          (guestPassword === undefined || guestPassword.length > 256))
+      ) {
         return res.status(400).json({
-          error: 'A turn must contain 1 to 5000 characters; its title may contain up to 100.',
+          error: 'A turn must contain 1 to 5000 characters; its title may contain up to 100 and guest passwords up to 256.',
           code: 'invalid_request',
           requestId: getRequestId(req),
         });
@@ -705,6 +715,8 @@ export function registerDatabaseRoutes(
         const story = await store.addPlaygroundTurn(publicId, authUser, {
           sceneTitle,
           body: text,
+          password: guestPassword,
+          ipAddress: getClientIp(req),
         });
         if (!story) {
           return res.status(404).json({

@@ -54,6 +54,18 @@ describe.skipIf(process.platform === 'win32')('Snape CLI Lore Weaver API command
         if (requestPath === '/api/public-stories') {
           return send(200, { stories: [{ id: 'public-story', title: 'Test story', authorName: 'Writer' }] });
         }
+        if (requestPath === '/api/public-stories/lore-weaver-playground/turns' && req.method === 'POST') {
+          return send(201, {
+            story: {
+              id: 'lore-weaver-playground',
+              turns: [{
+                turnNumber: 2,
+                sceneTitle: body?.sceneTitle || 'A New Turn',
+                authorName: body?.password ? 'Guest!!0123456789' : 'Guest!0123456789',
+              }],
+            },
+          });
+        }
         if (requestPath.startsWith('/api/public-stories/public-story/comments')) {
           return req.method === 'POST'
             ? send(201, { comment: body })
@@ -124,6 +136,28 @@ describe.skipIf(process.platform === 'win32')('Snape CLI Lore Weaver API command
       targetId: 'turn-1',
     });
     expect(requests.at(-1)?.authorization).toBe('Bearer cli-session-token');
+
+    expect(
+      await run(
+        'community',
+        'turn',
+        'lore-weaver-playground',
+        'A guest test contribution',
+        '--title',
+        'Test contribution',
+        '--guest',
+        '--password',
+        'a private tripcode',
+        '--json',
+      ),
+    ).toContain('"authorName": "Guest!!0123456789"');
+    expect(requests.at(-1)?.body).toMatchObject({
+      body: 'A guest test contribution',
+      sceneTitle: 'Test contribution',
+      password: 'a private tripcode',
+    });
+    expect(requests.at(-1)?.authorization).toBeUndefined();
+
     expect(await run('auth', 'logout')).toContain('signed out');
   });
 });

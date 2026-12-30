@@ -52,7 +52,7 @@ interface PublicStoryViewProps {
   ) => Promise<void> | void;
   onPostTurn?: (
     storyId: string,
-    payload: { sceneTitle: string; body: string },
+    payload: { sceneTitle: string; body: string; password?: string },
   ) => Promise<void> | void;
   onAddComment: (
     storyId: string,
@@ -123,6 +123,7 @@ export const PublicStoryView: React.FC<PublicStoryViewProps> = ({
   const [deletingStory, setDeletingStory] = useState(false);
   const [playgroundTitle, setPlaygroundTitle] = useState('');
   const [playgroundBody, setPlaygroundBody] = useState('');
+  const [guestTurnPassword, setGuestTurnPassword] = useState('');
   const [postingTurn, setPostingTurn] = useState(false);
   const [postTurnError, setPostTurnError] = useState('');
   const [postTurnMessage, setPostTurnMessage] = useState('');
@@ -254,11 +255,15 @@ export const PublicStoryView: React.FC<PublicStoryViewProps> = ({
       await onPostTurn(story.id, {
         sceneTitle: playgroundTitle.trim(),
         body: playgroundBody.trim(),
+        ...(!isSignedIn && guestTurnPassword
+          ? { password: guestTurnPassword }
+          : {}),
       });
       setSelectedTurnIndex(story.turns.length);
       onChangeDisplayMode('scene');
       setPlaygroundTitle('');
       setPlaygroundBody('');
+      setGuestTurnPassword('');
       setPostTurnMessage('Your turn is now part of the shared story.');
     } catch (err) {
       setPostTurnError(
@@ -529,6 +534,26 @@ export const PublicStoryView: React.FC<PublicStoryViewProps> = ({
               placeholder="A New Turn"
             />
           </label>
+          {!isSignedIn && (
+            <label className="block text-xs font-medium text-[#1E3A8A] dark:text-[#BFDBFE]">
+              Guest ID password (optional)
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={guestTurnPassword}
+                onChange={(event) => {
+                  setGuestTurnPassword(event.target.value);
+                  setPostTurnMessage('');
+                }}
+                maxLength={256}
+                className="mt-1 w-full rounded-lg border border-[#BFDBFE] dark:border-[#1E40AF] bg-white dark:bg-[#111827] px-3 py-2 text-sm text-[#111827] dark:text-[#F1F5F9]"
+                placeholder="Use the same password for a stable Guest ID"
+              />
+              <span className="mt-1 block font-normal">
+                Only a short keyed hash is shown publicly; the password is not stored.
+              </span>
+            </label>
+          )}
           <label className="block text-xs font-medium text-[#1E3A8A] dark:text-[#BFDBFE]">
             Your contribution
             <textarea

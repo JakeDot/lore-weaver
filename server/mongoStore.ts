@@ -30,6 +30,7 @@ import type {
 } from '../src/types/story.ts';
 import { isValidReactionKey } from '../src/utils/reactions.ts';
 import { createPlaygroundStory, PLAYGROUND_STORY_ID } from '../src/utils/playground.ts';
+import { createGuestIdentifier } from './guestId.ts';
 import type {
   StoryReactionKey,
   StoryReactionSummary,
@@ -223,6 +224,11 @@ interface PlaygroundTurnDoc {
 interface PlaygroundCounterDoc {
   _id: string;
   nextTurnNumber: number;
+}
+
+interface GuestIdSecretDoc {
+  _id: string;
+  value: string;
 }
 
 interface KudoDoc {
@@ -544,7 +550,12 @@ export interface DataStore {
   addPlaygroundTurn: (
     publicId: string,
     user: VerifiedUser | null,
-    payload: { sceneTitle: string; body: string },
+    payload: {
+      sceneTitle: string;
+      body: string;
+      password?: string;
+      ipAddress: string;
+    },
   ) => Promise<PublicStoryWork | null>;
   syncPublicStory: (
     user: VerifiedUser,
@@ -1560,6 +1571,26 @@ export class MongoDataStore implements DataStore {
     };
   }
 
+  private async getGuestIdSecret(db: Db): Promise<string> {
+    const col = this.col<GuestIdSecretDoc>(db, 'serverSecrets');
+    let secret = await col.findOne({ _id: { $eq: 'playground-guest-id' } });
+    if (!secret) {
+      try {
+        await col.insertOne({
+          _id: 'playground-guest-id',
+          value: crypto.randomBytes(32).toString('base64url'),
+        });
+      } catch (err) {
+        if ((err as { code?: number })?.code !== 11000) throw err;
+      }
+      secret = await col.findOne({ _id: { $eq: 'playground-guest-id' } });
+    }
+    if (!secret?.value) {
+      throw new Error('Unable to load the Playground guest ID secret.');
+    }
+    return secret.value;
+  }
+
   async listPublicStories(): Promise<PublicStoryWork[]> {
     const db = await this.ensureDb();
     const playgroundDoc = await this.ensurePlaygroundStory(db);
@@ -1589,7 +1620,12 @@ export class MongoDataStore implements DataStore {
   async addPlaygroundTurn(
     publicId: string,
     user: VerifiedUser | null,
-    payload: { sceneTitle: string; body: string },
+    payload: {
+      sceneTitle: string;
+      body: string;
+      password?: string;
+      ipAddress: string;
+    },
   ): Promise<PublicStoryWork | null> {
     if (publicId !== PLAYGROUND_STORY_ID) return null;
     const sceneTitle = payload.sceneTitle.trim().slice(0, 100) || 'A New Turn';
@@ -1608,12 +1644,17 @@ export class MongoDataStore implements DataStore {
     }
 
     const now = Date.now();
+    const authorName = user
+      ? (user.username || user.displayName || 'Author').slice(0, 120)
+      : createGuestIdentifier(
+          await this.getGuestIdSecret(db),
+          payload.password,
+          payload.ipAddress,
+        );
     const turn: StoryTurn = {
       id: generateId('playturn'),
       turnNumber: counter.nextTurnNumber,
-      authorName: user
-        ? (user.username || user.displayName || 'Author').slice(0, 120)
-        : 'Guest',
+      authorName,
       sceneTitle,
       location: 'The Playground',
       inStoryTime: 'Now',

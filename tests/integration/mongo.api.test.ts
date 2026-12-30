@@ -4,6 +4,7 @@ import http from 'http';
 import { AddressInfo } from 'net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApiApp } from '../../server/apiApp';
+import { createGuestIdentifier } from '../../server/guestId';
 import {
   generateSessionToken,
   getEmailLookupVariants,
@@ -427,7 +428,13 @@ function createMemoryDataStore(): DataStore & {
       story.turns.push({
         id: `playturn-${turnNumber}`,
         turnNumber,
-        authorName: user ? user.username || user.displayName : 'Guest',
+        authorName: user
+          ? user.username || user.displayName
+          : createGuestIdentifier(
+              'memory-store-guest-id-secret',
+              payload.password,
+              payload.ipAddress,
+            ),
         sceneTitle: payload.sceneTitle.trim() || 'A New Turn',
         location: 'The Playground',
         inStoryTime: 'Now',
@@ -897,10 +904,56 @@ describe('server MongoDB API routes, password hashing, and RBAC', () => {
     );
     expect(guestResponse.status).toBe(201);
     const guestData = (await guestResponse.json()) as { story: PublicStoryWork };
+    const ipGuestName = guestData.story.turns.at(-1)?.authorName ?? '';
+    expect(ipGuestName).toMatch(/^Guest![a-f0-9]{10}$/);
     expect(guestData.story.turns.at(-1)).toMatchObject({
-      authorName: 'Guest',
       sceneTitle: 'A guest turn',
     });
+
+    const sameIpResponse = await fetch(
+      `${baseUrl}/api/public-stories/${PLAYGROUND_STORY_ID}/turns`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ body: 'The same guest posts again.' }),
+      },
+    );
+    const sameIpData = (await sameIpResponse.json()) as { story: PublicStoryWork };
+    expect(sameIpData.story.turns.at(-1)?.authorName).toBe(ipGuestName);
+
+    const otherIpResponse = await fetch(
+      `${baseUrl}/api/public-stories/${PLAYGROUND_STORY_ID}/turns`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Forwarded-For': '203.0.113.19',
+        },
+        body: JSON.stringify({ body: 'A different address posts.' }),
+      },
+    );
+    const otherIpData = (await otherIpResponse.json()) as { story: PublicStoryWork };
+    expect(otherIpData.story.turns.at(-1)?.authorName).toMatch(/^Guest![a-f0-9]{10}$/);
+    expect(otherIpData.story.turns.at(-1)?.authorName).not.toBe(ipGuestName);
+
+    const passwordPost = async (bodyText: string, password: string) => {
+      const response = await fetch(
+        `${baseUrl}/api/public-stories/${PLAYGROUND_STORY_ID}/turns`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ body: bodyText, password }),
+        },
+      );
+      expect(response.status).toBe(201);
+      return (await response.json()) as { story: PublicStoryWork };
+    };
+    const tripcodeOne = await passwordPost('A password-protected guest turn.', 'long guest secret');
+    const tripcodeTwo = await passwordPost('The same guest returns.', 'long guest secret');
+    const tripcodeName = tripcodeOne.story.turns.at(-1)?.authorName ?? '';
+    expect(tripcodeName).toMatch(/^Guest!![a-f0-9]{10}$/);
+    expect(tripcodeTwo.story.turns.at(-1)?.authorName).toBe(tripcodeName);
+    expect(JSON.stringify(tripcodeOne)).not.toContain('long guest secret');
 
     const invalidResponse = await fetch(
       `${baseUrl}/api/public-stories/${PLAYGROUND_STORY_ID}/turns`,
@@ -911,6 +964,16 @@ describe('server MongoDB API routes, password hashing, and RBAC', () => {
       },
     );
     expect(invalidResponse.status).toBe(400);
+
+    const overlongPasswordResponse = await fetch(
+      `${baseUrl}/api/public-stories/${PLAYGROUND_STORY_ID}/turns`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ body: 'A guest turn.', password: 'x'.repeat(257) }),
+      },
+    );
+    expect(overlongPasswordResponse.status).toBe(400);
 
     const loginResponse = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',

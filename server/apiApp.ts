@@ -373,6 +373,7 @@ export function createApiApp(options: ApiAppOptions = {}): express.Express {
     optionalAuth,
     requireAuth,
     applyRateLimits,
+    getClientIp,
     googleClientId,
     verifyGoogleIdentityToken: verifyGoogleCredential,
   });
