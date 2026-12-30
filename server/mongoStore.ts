@@ -550,7 +550,7 @@ export interface DataStore {
 
   listPublicStories: () => Promise<PublicStoryWork[]>;
   getPublicStory: (publicId: string) => Promise<PublicStoryWork | null>;
-  addOpenStoryTurn: (
+  addCommunityStoryTurn: (
     publicId: string,
     user: VerifiedUser | null,
     payload: {
@@ -1656,7 +1656,7 @@ export class MongoDataStore implements DataStore {
     return doc ? this.hydratePublicStory(db, doc) : null;
   }
 
-  async addOpenStoryTurn(
+  async addCommunityStoryTurn(
     publicId: string,
     user: VerifiedUser | null,
     payload: {
@@ -1679,10 +1679,20 @@ export class MongoDataStore implements DataStore {
         : await publicStories.findOne({
             _id: { $eq: publicId },
             isPrivate: { $eq: false },
-            isOpen: { $eq: true },
+            $or: [
+              { isOpen: { $eq: true } },
+              { isUniverse: { $eq: true } },
+            ],
           });
     if (!storyDoc || (publicId === PLAYGROUND_STORY_ID && !storyDoc.isPlayground)) {
       return null;
+    }
+    if (!user && !storyDoc.isPlayground && storyDoc.isUniverse !== true) {
+      throw makeAuthError(
+        'Sign in to contribute turns to Open stories.',
+        401,
+        'authentication_required',
+      );
     }
     const story = await this.hydratePublicStory(db, storyDoc);
     const counterCollection = this.col<PlaygroundCounterDoc>(db, 'playgroundCounters');
@@ -1715,7 +1725,7 @@ export class MongoDataStore implements DataStore {
       { returnDocument: 'after' },
     );
     if (!counter) {
-      throw new Error('Unable to allocate an open story turn number.');
+      throw new Error('Unable to allocate a community story turn number.');
     }
 
     const now = Date.now();
@@ -1815,7 +1825,8 @@ export class MongoDataStore implements DataStore {
       ownerUid: preservedOwnerUid,
       authorName: preservedAuthorName,
       isPrivate: false,
-      isOpen: story.isOpen === true,
+      isOpen: story.isUniverse !== true && story.isOpen === true,
+      isUniverse: story.isUniverse === true,
       kudosCount: existing?.kudosCount ?? 0,
       megaKudosCount: existing?.megaKudosCount ?? 0,
       reactionCounts: existing?.reactionCounts ?? {},

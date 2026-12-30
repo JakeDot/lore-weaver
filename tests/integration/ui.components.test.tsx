@@ -266,7 +266,48 @@ describe('StoryWorkspace and NewStoryModal dual-link UI integration', () => {
     );
 
     expect(onLoadProject).toHaveBeenCalledWith(
-      expect.objectContaining({ isPrivate: false, isOpen: true }),
+      expect.objectContaining({
+        isPrivate: false,
+        isOpen: true,
+        isUniverse: false,
+      }),
+    );
+  });
+
+  it('creates a story with Universe visibility selected', () => {
+    const onLoadProject = vi.fn();
+    render(
+      <NewStoryModal
+        isOpen
+        initialMode="custom"
+        onClose={vi.fn()}
+        onLoadProject={onLoadProject}
+        stories={[]}
+        activeStoryId=""
+        onSelectStory={vi.fn()}
+        onDeleteStory={vi.fn()}
+        onShareStory={vi.fn()}
+        onCollaborateStory={vi.fn()}
+        modelConfig={baseModelConfig}
+        onChangeModelConfig={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Initial Chapter' }));
+    fireEvent.change(screen.getByLabelText('Initial Chapter Prose'), {
+      target: { value: 'A new tale opens into a wider world.' },
+    });
+    fireEvent.click(screen.getByRole('radio', { name: /Universe/ }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Start Story with Initial Chapter' }),
+    );
+
+    expect(onLoadProject).toHaveBeenCalledWith(
+      expect.objectContaining({
+        isPrivate: false,
+        isOpen: false,
+        isUniverse: true,
+      }),
     );
   });
 

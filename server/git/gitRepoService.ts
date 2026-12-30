@@ -1590,6 +1590,7 @@ export class GitRepoService {
         tags: metaParsed.tags ?? existingOwned?.tags ?? existingPub?.tags,
         isPrivate: input.repoKey === 'site' ? false : parsedStory.isPrivate,
         isOpen: parsedStory.isOpen,
+        isUniverse: parsedStory.isUniverse,
         publicStoryId:
           existingPub?.id ??
           metaParsed.publicId ??
@@ -1619,6 +1620,7 @@ export class GitRepoService {
           ...(nextProject.coverImage ? { coverImage: nextProject.coverImage } : {}),
           isPrivate: false,
           isOpen: nextProject.isOpen === true,
+          isUniverse: nextProject.isUniverse === true,
           tags: nextProject.tags ?? existingPub?.tags ?? {
             rating: 'Not Rated',
             warnings: ['No Archive Warnings Apply'],

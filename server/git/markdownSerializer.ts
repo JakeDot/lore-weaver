@@ -254,7 +254,8 @@ export function serializeStoryMarkdown(
     `tone: ${escapeFrontmatterValue(story.tone)}`,
     `author: ${escapeFrontmatterValue(authorName)}`,
     `private: ${story.isPrivate ? 'true' : 'false'}`,
-    `open: ${!story.isPrivate && story.isOpen ? 'true' : 'false'}`,
+    `open: ${!story.isPrivate && !story.isUniverse && story.isOpen ? 'true' : 'false'}`,
+    `guestTurns: ${!story.isPrivate && story.isUniverse ? 'true' : 'false'}`,
     `updatedAt: ${new Date(updatedMs || Date.now()).toISOString()}`,
   ];
   if (options?.coverHashUrl) {
@@ -540,6 +541,7 @@ export interface ParsedStoryFromMarkdown {
   premise: string;
   isPrivate: boolean;
   isOpen: boolean;
+  isUniverse: boolean;
   prefixNote?: string;
   suffixNote?: string;
   coverUrl?: string;
@@ -596,7 +598,11 @@ export function parseStoryMarkdown(
     tone: meta.tone?.trim() || 'Literary',
     premise: premise || 'Created via Lore Weaver Git Server.',
     isPrivate: meta.private === 'true',
-    isOpen: meta.private !== 'true' && meta.open === 'true',
+    isOpen:
+      meta.private !== 'true' &&
+      meta.guestTurns !== 'true' &&
+      meta.open === 'true',
+    isUniverse: meta.private !== 'true' && meta.guestTurns === 'true',
     ...(prefixNote ? { prefixNote } : {}),
     ...(suffixNote ? { suffixNote } : {}),
     ...(meta.cover?.trim() ? { coverUrl: meta.cover.trim() } : {}),

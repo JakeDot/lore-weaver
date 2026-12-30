@@ -34,7 +34,6 @@ export function createPlaygroundStory(now = Date.now()): PublicStoryWork {
     premise:
       'Add the next turn to this open community story. Build on what came before and leave room for the next writer.',
     isPrivate: false,
-    isOpen: true,
     isPlayground: true,
     tags: {
       rating: 'Not Rated',

@@ -192,11 +192,12 @@ export interface StoryProject extends StorySnapshot {
   publicStoryId?: string;
   isPrivate?: boolean;
   isOpen?: boolean;
+  isUniverse?: boolean;
   tags?: StoryTags;
   updatedAt: number;
 }
 
-export type StoryVisibility = 'public' | 'open' | 'private';
+export type StoryVisibility = 'public' | 'open' | 'universe' | 'private';
 
 export type StoryDisplayMode = 'scene' | 'chapters' | 'story';
 
@@ -218,6 +219,7 @@ export interface PublicStoryWork {
   id: string;
   isPlayground?: boolean;
   isOpen?: boolean;
+  isUniverse?: boolean;
   ownerUid: string;
   sourceStoryId: string;
   authorName: string;

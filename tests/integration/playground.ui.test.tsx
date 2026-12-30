@@ -65,13 +65,14 @@ describe('Playground story UI', () => {
     );
   });
 
-  it('lets guests contribute to an open public story', async () => {
+  it('lets guests contribute to a Universe story', async () => {
     const story = {
       ...createPlaygroundStory(),
-      id: 'open-story',
+      id: 'universe-story',
       isPlayground: false,
-      isOpen: true,
-      title: 'Open Story',
+      isOpen: false,
+      isUniverse: true,
+      title: 'Universe Story',
     };
     const onPostTurn = vi.fn().mockResolvedValue(undefined);
     render(
@@ -106,9 +107,64 @@ describe('Playground story UI', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Post Turn' }));
 
     await waitFor(() => {
-      expect(onPostTurn).toHaveBeenCalledWith('open-story', {
+      expect(onPostTurn).toHaveBeenCalledWith('universe-story', {
         sceneTitle: '',
         body: 'A reader carries the tale onward.',
+      });
+    });
+  });
+
+  it('requires sign-in to contribute to an Open story', async () => {
+    const story = {
+      ...createPlaygroundStory(),
+      id: 'open-story',
+      isPlayground: false,
+      isOpen: true,
+      isUniverse: false,
+      title: 'Open Story',
+    };
+    const onPostTurn = vi.fn().mockResolvedValue(undefined);
+    const renderOpenStory = (isSignedIn: boolean) =>
+      render(
+        <PublicStoryView
+          story={story}
+          comments={[]}
+          hasGivenKudo={false}
+          isSignedIn={isSignedIn}
+          currentReaderUid={isSignedIn ? 'reader-1' : 'guest'}
+          currentReaderName={isSignedIn ? 'Reader' : 'Guest'}
+          isOwner={false}
+          displayMode="story"
+          onChangeDisplayMode={vi.fn()}
+          collections={[]}
+          isSubscribed={false}
+          onToggleSubscribe={vi.fn()}
+          onToggleCollectionStory={vi.fn()}
+          onQuickCreateCollection={vi.fn()}
+          onBackToIndex={vi.fn()}
+          onGiveKudo={vi.fn()}
+          onPostTurn={onPostTurn}
+          onAddComment={vi.fn()}
+          onDeleteComment={vi.fn()}
+          onOpenInStudio={vi.fn()}
+        />,
+      );
+
+    const guestView = renderOpenStory(false);
+    expect(screen.queryByRole('heading', { name: 'Add the next turn' })).not.toBeInTheDocument();
+    guestView.unmount();
+
+    renderOpenStory(true);
+    expect(screen.getByRole('heading', { name: 'Add the next turn' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Your contribution/), {
+      target: { value: 'An account holder carries the tale onward.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Post Turn' }));
+
+    await waitFor(() => {
+      expect(onPostTurn).toHaveBeenCalledWith('open-story', {
+        sceneTitle: '',
+        body: 'An account holder carries the tale onward.',
       });
     });
   });

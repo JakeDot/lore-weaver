@@ -201,7 +201,11 @@ function normalizeProject(raw: StoryProject, usedIds?: Set<string>): StoryProjec
     chapters: raw.chapters ?? [],
     savePoints: raw.savePoints ?? [],
     isPrivate: raw.isPrivate === true,
-    isOpen: raw.isPrivate !== true && raw.isOpen === true,
+    isOpen:
+      raw.isPrivate !== true &&
+      raw.isUniverse !== true &&
+      raw.isOpen === true,
+    isUniverse: raw.isPrivate !== true && raw.isUniverse === true,
     tags: normalizeStoryTags(raw.tags, raw),
     updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
   };
@@ -333,7 +337,7 @@ export default function App() {
     pushCollaborationUpdate,
     listPublicStories,
     fetchPublicStory,
-    addOpenStoryTurn,
+    addCommunityStoryTurn,
     syncPublicStoryListing,
     deletePublicStory,
     listStoryComments,
@@ -1928,7 +1932,12 @@ export default function App() {
 
   const handleSaveTagsAndVisibility = (
     storyId: string,
-    updates: { isPrivate: boolean; isOpen: boolean; tags: StoryTags },
+    updates: {
+      isPrivate: boolean;
+      isOpen: boolean;
+      isUniverse: boolean;
+      tags: StoryTags;
+    },
   ) => {
     const targetStory = library.stories.find((s) => s.id === storyId);
     if (!targetStory) return;
@@ -1937,6 +1946,7 @@ export default function App() {
       ...targetStory,
       isPrivate: updates.isPrivate,
       isOpen: updates.isOpen,
+      isUniverse: updates.isUniverse,
       tags: normalizeStoryTags(updates.tags, targetStory),
       publicStoryId,
       updatedAt: Date.now(),
@@ -2120,11 +2130,11 @@ export default function App() {
     }));
   };
 
-  const handlePostOpenStoryTurn = async (
+  const handlePostCommunityStoryTurn = async (
     publicId: string,
     payload: { sceneTitle: string; body: string; password?: string },
   ) => {
-    const updatedStory = await addOpenStoryTurn(publicId, payload);
+    const updatedStory = await addCommunityStoryTurn(publicId, payload);
     setCloudPublicStories((prev) =>
       prev.some((story) => story.id === publicId)
         ? prev.map((story) => (story.id === publicId ? updatedStory : story))
@@ -2609,7 +2619,7 @@ export default function App() {
               onQuickCreateCollection={handleQuickCreateCollection}
               onBackToIndex={handleExitPublicStory}
               onGiveKudo={handleGiveStoryKudo}
-              onPostTurn={handlePostOpenStoryTurn}
+              onPostTurn={handlePostCommunityStoryTurn}
               onAddComment={handleAddStoryComment}
               onDeleteComment={handleDeleteStoryComment}
               reactions={remoteReactionsByStory[activePublicStory.id]}

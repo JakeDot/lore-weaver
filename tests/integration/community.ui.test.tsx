@@ -433,6 +433,37 @@ describe('Landing Page Story Index, Collections, Subscriptions, Anonymous Kudos 
     );
   });
 
+  it('marks a story as a Universe that accepts guest contributions', () => {
+    const story = {
+      ...UNIVERSE_TEMPLATES[0].starterProject,
+      isPrivate: false,
+      isOpen: false,
+      isUniverse: false,
+      tags: normalizeStoryTags(UNIVERSE_TEMPLATES[0].starterProject.tags),
+    };
+    const onSave = vi.fn();
+    render(
+      <StoryTagsModal
+        isOpen
+        story={story}
+        onClose={vi.fn()}
+        onSave={onSave}
+      />,
+    );
+
+    fireEvent.click(screen.getByText(/Universe · Guest Commons/i));
+    fireEvent.click(screen.getByRole('button', { name: /Save Tags & Visibility/i }));
+
+    expect(onSave).toHaveBeenCalledWith(
+      story.id,
+      expect.objectContaining({
+        isPrivate: false,
+        isOpen: false,
+        isUniverse: true,
+      }),
+    );
+  });
+
   it('renders story, chapter, and scene prefix/suffix author notes across display modes and preserves them on Branch in Studio', () => {
     const baseWork = buildFixtureWorks()[0];
     baseWork.prefixNote = 'Public story beginning note.';

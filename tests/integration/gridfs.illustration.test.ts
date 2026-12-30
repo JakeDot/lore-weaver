@@ -587,7 +587,7 @@ describe('MongoDB GridFS binary storage & streamlined chapter illustration evalu
     expect(JSON.stringify(updatedStory)).not.toContain('a stable guest phrase');
   }, 30_000);
 
-  it('accepts guest turns on open stories and preserves them when contributions are closed', async () => {
+  it('requires accounts for Open turns, permits Universe guests, and preserves closed turns', async () => {
     const account = await store.registerUser({
       email: 'open-story-owner@example.com',
       password: 'StrongPassword123!',
@@ -604,6 +604,7 @@ describe('MongoDB GridFS binary storage & streamlined chapter illustration evalu
       premise: seed.premise,
       isPrivate: false,
       isOpen: true,
+      isUniverse: false,
       tags: seed.tags,
       turns: seed.turns,
       chapters: [],
@@ -616,12 +617,48 @@ describe('MongoDB GridFS binary storage & streamlined chapter illustration evalu
     const response = await fetch(`${baseUrl}/api/public-stories/${publicId}/turns`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ body: 'A guest contributes to the open story.' }),
+      body: JSON.stringify({ body: 'A guest must sign in to contribute here.' }),
     });
-    expect(response.status).toBe(201);
+    expect(response.status).toBe(401);
+
+    const signedInResponse = await fetch(
+      `${baseUrl}/api/public-stories/${publicId}/turns`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${account.token}`,
+        },
+        body: JSON.stringify({
+          body: 'A signed-in reader contributes to the Open story.',
+        }),
+      },
+    );
+    expect(signedInResponse.status).toBe(201);
     const contributedStory = await store.getPublicStory(publicId);
     expect(contributedStory?.turns.map((turn) => turn.turnNumber)).toEqual([1, 2]);
-    expect(contributedStory?.turns[1].authorName).toMatch(/^Guest![a-f0-9]{10}$/);
+    expect(contributedStory?.turns[1].authorName).toBe('Open Story Owner');
+
+    const universeId = 'universe-story-gridfs';
+    await store.syncPublicStory(account.user, universeId, {
+      ...openStory,
+      isOpen: false,
+      isUniverse: true,
+      sourceStoryId: 'universe-story-source',
+      title: 'A Universe Chronicle',
+    });
+    const universeResponse = await fetch(
+      `${baseUrl}/api/public-stories/${universeId}/turns`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ body: 'A guest contributes to the Universe story.' }),
+      },
+    );
+    expect(universeResponse.status).toBe(201);
+    const universeStory = await store.getPublicStory(universeId);
+    expect(universeStory?.isUniverse).toBe(true);
+    expect(universeStory?.turns[1].authorName).toMatch(/^Guest![a-f0-9]{10}$/);
 
     await store.syncPublicStory(account.user, publicId, {
       ...openStory,
@@ -630,13 +667,13 @@ describe('MongoDB GridFS binary storage & streamlined chapter illustration evalu
     const closedStory = await store.getPublicStory(publicId);
     expect(closedStory?.isOpen).toBe(false);
     expect(closedStory?.turns.map((turn) => turn.turnNumber)).toEqual([1, 2]);
-    expect(
-      await store.addOpenStoryTurn(publicId, null, {
+    await expect(
+      store.addCommunityStoryTurn(publicId, null, {
         sceneTitle: '',
         body: 'This contribution should be refused.',
         ipAddress: '203.0.113.8',
       }),
-    ).toBeNull();
+    ).rejects.toMatchObject({ status: 401 });
 
     expect(await store.deletePublicStory(account.user, publicId)).toBe(true);
     expect(

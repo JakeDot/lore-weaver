@@ -712,7 +712,7 @@ export function registerDatabaseRoutes(
       }
       try {
         const authUser = (req as RequestWithSecurity).authUser ?? null;
-        const story = await store.addOpenStoryTurn(publicId, authUser, {
+        const story = await store.addCommunityStoryTurn(publicId, authUser, {
           sceneTitle,
           body: text,
           password: guestPassword,
@@ -727,7 +727,7 @@ export function registerDatabaseRoutes(
         }
         return res.status(201).json({ story });
       } catch (err) {
-        return sendErr(res, req, err, 'Unable to post an open story turn.');
+        return sendErr(res, req, err, 'Unable to post a community story turn.');
       }
     },
   );

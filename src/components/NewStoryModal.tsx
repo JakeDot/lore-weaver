@@ -313,6 +313,7 @@ export const NewStoryModal: React.FC<NewStoryModalProps> = ({
           id: `proj-${now}`,
           isPrivate: createVisibility === 'private',
           isOpen: createVisibility === 'open',
+          isUniverse: createVisibility === 'universe',
           tags: createDefaultTagsForProject(snapshot),
           savePoints: [],
           updatedAt: now,
@@ -343,6 +344,7 @@ export const NewStoryModal: React.FC<NewStoryModalProps> = ({
           id: `proj-${Date.now()}`,
           isPrivate: createVisibility === 'private',
           isOpen: createVisibility === 'open',
+          isUniverse: createVisibility === 'universe',
           tags: createDefaultTagsForProject(data.snapshot),
           savePoints: [],
           updatedAt: Date.now(),
@@ -382,6 +384,7 @@ export const NewStoryModal: React.FC<NewStoryModalProps> = ({
         id: `proj-${Date.now()}`,
         isPrivate: createVisibility === 'private',
         isOpen: createVisibility === 'open',
+        isUniverse: createVisibility === 'universe',
         tags: createDefaultTagsForProject(data.snapshot),
         savePoints: [],
         updatedAt: Date.now(),
@@ -1085,7 +1088,8 @@ export const NewStoryModal: React.FC<NewStoryModalProps> = ({
                   </legend>
                   {([
                     ['public', 'Public', 'Listed in the index; only you can add story turns.'],
-                    ['open', 'Open', 'Listed in the index; anyone can add turns.'],
+                    ['open', 'Open', 'Listed in the index; signed-in readers can add turns.'],
+                    ['universe', 'Universe', 'Listed in the index; guests and signed-in readers can add turns.'],
                     ['private', 'Private', 'Hidden from the public story index.'],
                   ] as const).map(([value, label, description]) => (
                     <label

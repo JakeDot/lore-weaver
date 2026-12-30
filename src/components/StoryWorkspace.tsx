@@ -17,6 +17,7 @@ import {
   Flag,
   GitBranch,
   GitMerge,
+  Globe,
   ImagePlus,
   Loader2,
   Pause,
@@ -760,8 +761,10 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 project.isPrivate
                   ? 'text-[#92400E] dark:text-[#FCD34D] bg-[#FFFBEB] dark:bg-[#451A03]/45 border-[#FDE68A] dark:border-[#78350F]/70 hover:bg-[#FEF3C7] dark:hover:bg-[#78350F]/55'
-                  : project.isOpen
-                    ? 'text-[#166534] dark:text-[#86EFAC] bg-[#F0FDF4] dark:bg-[#052E16]/45 border-[#BBF7D0] dark:border-[#166534]/70 hover:bg-[#DCFCE7] dark:hover:bg-[#14532D]/55'
+                  : project.isUniverse
+                    ? 'text-[#6D28D9] dark:text-[#C4B5FD] bg-[#F5F3FF] dark:bg-[#2E1065]/45 border-[#DDD6FE] dark:border-[#6D28D9]/70 hover:bg-[#EDE9FE] dark:hover:bg-[#4C1D95]/55'
+                    : project.isOpen
+                      ? 'text-[#166534] dark:text-[#86EFAC] bg-[#F0FDF4] dark:bg-[#052E16]/45 border-[#BBF7D0] dark:border-[#166534]/70 hover:bg-[#DCFCE7] dark:hover:bg-[#14532D]/55'
                   : 'text-[#111827] dark:text-[#F1F5F9] bg-white dark:bg-[#111827] border-neutral-300 dark:border-[#334155] hover:bg-neutral-50 dark:hover:bg-[#1E293B]'
               }`}
             >
@@ -769,11 +772,19 @@ export const StoryWorkspace: React.FC<StoryWorkspaceProps> = ({
                 <EyeOff className="w-3.5 h-3.5 text-[#B45309] dark:text-[#FBBF24]" />
               ) : project.isOpen ? (
                 <Users className="w-3.5 h-3.5 text-[#15803D] dark:text-[#4ADE80]" />
+              ) : project.isUniverse ? (
+                <Globe className="w-3.5 h-3.5 text-[#7C3AED] dark:text-[#A78BFA]" />
               ) : (
                 <Eye className="w-3.5 h-3.5 text-[#15803D] dark:text-[#4ADE80]" />
               )}
               <span>
-                {project.isPrivate ? 'Private' : project.isOpen ? 'Open' : 'Public'}
+                {project.isPrivate
+                  ? 'Private'
+                  : project.isUniverse
+                    ? 'Universe'
+                    : project.isOpen
+                      ? 'Open'
+                      : 'Public'}
               </span>
               <span aria-hidden="true" className="text-[#9CA3AF] dark:text-[#64748B]">
                 ·

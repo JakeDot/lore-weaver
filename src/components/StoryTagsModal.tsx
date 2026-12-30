@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Eye,
   EyeOff,
+  Globe,
   Lock,
   Plus,
   Tag,
@@ -31,7 +32,12 @@ interface StoryTagsModalProps {
   onClose: () => void;
   onSave: (
     storyId: string,
-    updates: { isPrivate: boolean; isOpen: boolean; tags: StoryTags },
+    updates: {
+      isPrivate: boolean;
+      isOpen: boolean;
+      isUniverse: boolean;
+      tags: StoryTags;
+    },
   ) => void;
 }
 
@@ -189,9 +195,11 @@ export const StoryTagsModal: React.FC<StoryTagsModalProps> = ({
     setVisibility(
       story.isPrivate
         ? 'private'
-        : story.isOpen
-          ? 'open'
-          : 'public',
+        : story.isUniverse
+          ? 'universe'
+          : story.isOpen
+            ? 'open'
+            : 'public',
     );
     setTags(normalizeStoryTags(story.tags, story));
   }, [isOpen, story]);
@@ -253,6 +261,7 @@ export const StoryTagsModal: React.FC<StoryTagsModalProps> = ({
     onSave(story.id, {
       isPrivate: visibility === 'private',
       isOpen: visibility === 'open',
+      isUniverse: visibility === 'universe',
       tags: normalizeStoryTags(tags, story),
     });
     onClose();
@@ -295,7 +304,7 @@ export const StoryTagsModal: React.FC<StoryTagsModalProps> = ({
             <legend className="text-xs font-semibold text-[#111827] dark:text-[#F1F5F9] px-1">
               Story visibility
             </legend>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {([
                 {
                   value: 'public',
@@ -307,9 +316,16 @@ export const StoryTagsModal: React.FC<StoryTagsModalProps> = ({
                 {
                   value: 'open',
                   title: 'Open · Collaborative',
-                  description: 'Anyone can add turns to this story, like the Playground.',
+                  description: 'Signed-in readers can add turns; guests must sign in.',
                   icon: Users,
                   selectedClass: 'border-[#15803D] dark:border-[#4ADE80] ring-1 ring-[#15803D] dark:ring-[#4ADE80]',
+                },
+                {
+                  value: 'universe',
+                  title: 'Universe · Guest Commons',
+                  description: 'Guests and signed-in readers can add turns.',
+                  icon: Globe,
+                  selectedClass: 'border-[#7C3AED] dark:border-[#A78BFA] ring-1 ring-[#7C3AED] dark:ring-[#A78BFA]',
                 },
                 {
                   value: 'private',
@@ -353,7 +369,12 @@ export const StoryTagsModal: React.FC<StoryTagsModalProps> = ({
             )}
             {visibility === 'open' && (
               <p className="text-[11px] font-medium text-[#166534] dark:text-[#86EFAC]">
-                Open stories are public and accept turns from guests and signed-in readers.
+                Open stories are public and accept turns from signed-in readers only.
+              </p>
+            )}
+            {visibility === 'universe' && (
+              <p className="text-[11px] font-medium text-[#6D28D9] dark:text-[#C4B5FD]">
+                Universe stories are public and accept turns from guests and signed-in readers.
               </p>
             )}
           </fieldset>

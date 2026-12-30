@@ -121,7 +121,7 @@ interface AuthContextValue {
   revokeCollaboration: (collabId: string) => Promise<void>;
   listPublicStories: () => Promise<PublicStoryWork[]>;
   fetchPublicStory: (publicId: string) => Promise<PublicStoryWork | null>;
-  addOpenStoryTurn: (
+  addCommunityStoryTurn: (
     publicId: string,
     payload: { sceneTitle: string; body: string; password?: string },
   ) => Promise<PublicStoryWork>;
@@ -233,7 +233,11 @@ function sanitizeStoryForServer(story: StoryProject): StoryProject {
     crossIndex: stripUndefinedDeep(story.crossIndex.slice(0, 2000)),
     tags: stripTagsForCloud(story.tags, story),
     isPrivate: story.isPrivate === true,
-    isOpen: story.isPrivate !== true && story.isOpen === true,
+    isOpen:
+      story.isPrivate !== true &&
+      story.isUniverse !== true &&
+      story.isOpen === true,
+    isUniverse: story.isPrivate !== true && story.isUniverse === true,
     updatedAt: typeof story.updatedAt === 'number' ? story.updatedAt : Date.now(),
   };
 }
@@ -816,13 +820,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [databaseConfigured],
   );
 
-  const addOpenStoryTurn = useCallback(
+  const addCommunityStoryTurn = useCallback(
     async (
       publicId: string,
       payload: { sceneTitle: string; body: string; password?: string },
     ): Promise<PublicStoryWork> => {
       if (!databaseConfigured) {
-        throw new Error('Open story turns require a configured Lore Weaver server.');
+        throw new Error('Community story turns require a configured Lore Weaver server.');
       }
       const data = await apiRequest<{ story: PublicStoryWork }>(
         'POST',
@@ -876,7 +880,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               prefixNote: safeStory.prefixNote,
               suffixNote: safeStory.suffixNote,
               isPrivate: false,
-              isOpen: safeStory.isOpen === true,
+              isOpen: safeStory.isUniverse !== true && safeStory.isOpen === true,
+              isUniverse: safeStory.isUniverse === true,
               tags: safeStory.tags,
               turns: safeStory.turns,
               chapters: safeStory.chapters,
@@ -1307,7 +1312,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         revokeCollaboration,
         listPublicStories,
         fetchPublicStory,
-        addOpenStoryTurn,
+        addCommunityStoryTurn,
         syncPublicStoryListing,
         deletePublicStory,
         updatePublicStorySettings,

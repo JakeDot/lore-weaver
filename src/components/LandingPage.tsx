@@ -719,9 +719,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                             <span aria-hidden="true">·</span>{' '}
                             {story.tags.categories.join(', ')}
                           </p>
-                          {story.isOpen && (
+                          {story.isPlayground && (
                             <p className="font-semibold text-[#15803D] dark:text-[#4ADE80]">
-                              Open story · contributions welcome
+                              Playground · contributions welcome
+                            </p>
+                          )}
+                          {!story.isPlayground && story.isOpen && (
+                            <p className="font-semibold text-[#15803D] dark:text-[#4ADE80]">
+                              Open story · signed-in contributions welcome
+                            </p>
+                          )}
+                          {!story.isPlayground && story.isUniverse && (
+                            <p className="font-semibold text-[#7C3AED] dark:text-[#A78BFA]">
+                              Universe story · guest contributions welcome
                             </p>
                           )}
                           <p className="font-mono text-[11px] text-[#6B7280] dark:text-[#94A3B8] tabular-nums">

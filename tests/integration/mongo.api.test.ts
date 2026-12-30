@@ -419,13 +419,21 @@ function createMemoryDataStore(): DataStore & {
       const found = publicStories.get(publicId);
       return found ? sanitizePublicWork(found) : null;
     },
-    async addOpenStoryTurn(publicId, user, payload) {
+    async addCommunityStoryTurn(publicId, user, payload) {
       const story = publicStories.get(publicId);
       const body = payload.body.trim();
       const acceptsTurns =
         (publicId === PLAYGROUND_STORY_ID && story?.isPlayground) ||
-        (story?.isPrivate !== true && story?.isOpen === true);
+        (story?.isPrivate !== true &&
+          (story?.isOpen === true || story?.isUniverse === true));
       if (!acceptsTurns || !story || !body) return null;
+      if (!user && !story.isPlayground && story.isUniverse !== true) {
+        throw makeAuthError(
+          'Sign in to contribute turns to Open stories.',
+          401,
+          'authentication_required',
+        );
+      }
       const now = Date.now();
       const turnNumber = Math.max(...story.turns.map((turn) => turn.turnNumber)) + 1;
       story.turns.push({
@@ -1000,7 +1008,7 @@ describe('server MongoDB API routes, password hashing, and RBAC', () => {
     expect(signedInData.story.turns.at(-1)?.authorName).not.toBe('Guest');
   });
 
-  it('accepts guest turns on open stories but rejects public-only stories', async () => {
+  it('requires accounts for Open turns and allows guest turns on Universe stories', async () => {
     const loginResponse = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1008,7 +1016,10 @@ describe('server MongoDB API routes, password hashing, and RBAC', () => {
     });
     const loginData = (await loginResponse.json()) as { token: string };
     const seed = createPlaygroundStory();
-    const publishStory = async (id: string, isOpen: boolean) =>
+    const publishStory = async (
+      id: string,
+      visibility: 'open' | 'universe' | 'public',
+    ) =>
       fetch(`${baseUrl}/api/public-stories/${id}`, {
         method: 'PUT',
         headers: {
@@ -1021,29 +1032,58 @@ describe('server MongoDB API routes, password hashing, and RBAC', () => {
             id,
             sourceStoryId: `source-${id}`,
             isPlayground: false,
-            isOpen,
+            isOpen: visibility === 'open',
+            isUniverse: visibility === 'universe',
             isPrivate: false,
-            title: isOpen ? 'Open Story' : 'Public Story',
+            title: `${visibility} Story`,
           },
         }),
       });
 
-    expect((await publishStory('open-story', true)).status).toBe(200);
-    expect((await publishStory('listed-story', false)).status).toBe(200);
+    expect((await publishStory('open-story', 'open')).status).toBe(200);
+    expect((await publishStory('universe-story', 'universe')).status).toBe(200);
+    expect((await publishStory('listed-story', 'public')).status).toBe(200);
 
-    const openTurnResponse = await fetch(
+    const openGuestResponse = await fetch(
       `${baseUrl}/api/public-stories/open-story/turns`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ body: 'A guest adds a collaborative turn.' }),
+        body: JSON.stringify({ body: 'A guest must sign in to add this turn.' }),
       },
     );
-    expect(openTurnResponse.status).toBe(201);
-    const openTurnData = (await openTurnResponse.json()) as { story: PublicStoryWork };
-    expect(openTurnData.story.isOpen).toBe(true);
-    expect(openTurnData.story.turns.at(-1)?.authorName).toMatch(/^Guest![a-f0-9]{10}$/);
-    expect(openTurnData.story.turns.at(-1)?.turnNumber).toBe(2);
+    expect(openGuestResponse.status).toBe(401);
+
+    const openSignedInResponse = await fetch(
+      `${baseUrl}/api/public-stories/open-story/turns`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${loginData.token}`,
+        },
+        body: JSON.stringify({ body: 'An account holder adds this turn.' }),
+      },
+    );
+    expect(openSignedInResponse.status).toBe(201);
+    const openSignedInData = (await openSignedInResponse.json()) as { story: PublicStoryWork };
+    expect(openSignedInData.story.isOpen).toBe(true);
+    expect(openSignedInData.story.turns.at(-1)?.authorName).not.toMatch(/^Guest/);
+    expect(openSignedInData.story.turns.at(-1)?.turnNumber).toBe(2);
+
+    const universeGuestResponse = await fetch(
+      `${baseUrl}/api/public-stories/universe-story/turns`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ body: 'A guest adds a Universe turn.' }),
+      },
+    );
+    expect(universeGuestResponse.status).toBe(201);
+    const universeGuestData = (await universeGuestResponse.json()) as { story: PublicStoryWork };
+    expect(universeGuestData.story.isUniverse).toBe(true);
+    expect(universeGuestData.story.turns.at(-1)?.authorName).toMatch(/^Guest![a-f0-9]{10}$/);
+    expect(universeGuestData.story.turns.at(-1)?.turnNumber).toBe(2);
 
     const publicTurnResponse = await fetch(
       `${baseUrl}/api/public-stories/listed-story/turns`,
