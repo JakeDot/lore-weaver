@@ -314,6 +314,12 @@ export interface ModelConfig {
   thinkingLevel: ModelThinkingLevel;
 }
 
+export interface AiSkill {
+  id: string;
+  name: string;
+  instructions: string;
+}
+
 export interface DiscoveredModelOption {
   id: string;
   label: string;

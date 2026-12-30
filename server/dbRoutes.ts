@@ -18,6 +18,7 @@ import { EMAIL_RE, extractBearerToken, isAdmin, normalizeEmail, VALID_ID_RE } fr
 import type { VerifiedUser } from './auth.ts';
 import { MEDIA_ID_RE, parseAndValidateImagePayload } from './mediaUtils.ts';
 import type { DataStore, MediaKind, UserSettingsPatch } from './mongoStore.ts';
+import { validateAiSkills } from './aiSkills.ts';
 
 interface RequestWithSecurity extends express.Request {
   requestId?: string;
@@ -219,6 +220,43 @@ export function registerDatabaseRoutes(
       return res.json({ settings });
     } catch (err) {
       return sendErr(res, req, err, 'Unable to update settings.');
+    }
+  });
+
+  app.get('/api/auth/skills', requireAuth, async (req, res) => {
+    const uid = (req as RequestWithSecurity).authUser!.uid;
+    try {
+      const [systemSkills, personalSkills] = await Promise.all([
+        store.getSystemSkills(),
+        store.getPersonalSkills(uid),
+      ]);
+      return res.json({ systemSkills, personalSkills });
+    } catch (err) {
+      return sendErr(res, req, err, 'Unable to load AI skills.');
+    }
+  });
+
+  app.put('/api/auth/skills', requireAuth, applyRateLimits(false), jsonSmall, async (req, res) => {
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Invalid request body.', code: 'invalid_request', requestId: getRequestId(req) });
+    }
+    const skills = validateAiSkills(req.body.skills);
+    if (!skills) {
+      return res.status(400).json({
+        error: 'Skills must contain up to 12 entries with unique valid IDs, names up to 80 characters, and instructions up to 2,000 characters.',
+        code: 'invalid_skills',
+        requestId: getRequestId(req),
+      });
+    }
+
+    try {
+      const personalSkills = await store.setPersonalSkills(
+        (req as RequestWithSecurity).authUser!.uid,
+        skills,
+      );
+      return res.json({ personalSkills });
+    } catch (err) {
+      return sendErr(res, req, err, 'Unable to save personal AI skills.');
     }
   });
 
@@ -884,6 +922,34 @@ export function registerDatabaseRoutes(
       return res.json({ users });
     } catch (err) {
       return sendErr(res, req, err, 'Unable to load user directory.');
+    }
+  });
+
+  app.get('/api/admin/skills', requireAdmin, async (req, res) => {
+    try {
+      return res.json({ skills: await store.getSystemSkills() });
+    } catch (err) {
+      return sendErr(res, req, err, 'Unable to load system AI skills.');
+    }
+  });
+
+  app.put('/api/admin/skills', requireAdmin, applyRateLimits(false), jsonSmall, async (req, res) => {
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Invalid request body.', code: 'invalid_request', requestId: getRequestId(req) });
+    }
+    const skills = validateAiSkills(req.body.skills);
+    if (!skills) {
+      return res.status(400).json({
+        error: 'Skills must contain up to 12 entries with unique valid IDs, names up to 80 characters, and instructions up to 2,000 characters.',
+        code: 'invalid_skills',
+        requestId: getRequestId(req),
+      });
+    }
+
+    try {
+      return res.json({ skills: await store.setSystemSkills(skills) });
+    } catch (err) {
+      return sendErr(res, req, err, 'Unable to save system AI skills.');
     }
   });
 

@@ -9,6 +9,7 @@ import {
 import type {
   AdminStorySummary,
   AdminUserSummary,
+  AiSkill,
   CollaborationSession,
   CommentModerationStatus,
   CommentTargetType,
@@ -137,7 +138,14 @@ interface UserDoc {
   autoPlayNarration: boolean;
   allowedModels: string[];
   activeStoryId?: string;
+  personalSkills?: AiSkill[];
   createdAt: Date;
+  updatedAt: Date;
+}
+
+interface SystemSkillsDoc {
+  _id: string;
+  skills: AiSkill[];
   updatedAt: Date;
 }
 
@@ -388,6 +396,10 @@ export interface DataStore {
     uid: string,
   ) => Promise<{ user: VerifiedUser; settings: StoredUserSettings } | null>;
   updateUserSettings: (uid: string, patch: UserSettingsPatch) => Promise<StoredUserSettings>;
+  getPersonalSkills: (uid: string) => Promise<AiSkill[]>;
+  setPersonalSkills: (uid: string, skills: AiSkill[]) => Promise<AiSkill[]>;
+  getSystemSkills: () => Promise<AiSkill[]>;
+  setSystemSkills: (skills: AiSkill[]) => Promise<AiSkill[]>;
 
   listStories: (uid: string) => Promise<StoryProject[]>;
   upsertStory: (uid: string, story: StoryProject) => Promise<StoryProject>;
@@ -825,6 +837,42 @@ export class MongoDataStore implements DataStore {
       throw makeAuthError('User account not found.', 404, 'not_found');
     }
     return toPublicSettings(updated);
+  }
+
+  async getPersonalSkills(uid: string): Promise<AiSkill[]> {
+    const db = await this.ensureDb();
+    const user = await this.col<UserDoc>(db, 'users').findOne({ _id: { $eq: uid } });
+    if (!user) throw makeAuthError('User account not found.', 404, 'not_found');
+    return Array.isArray(user.personalSkills) ? user.personalSkills : [];
+  }
+
+  async setPersonalSkills(uid: string, skills: AiSkill[]): Promise<AiSkill[]> {
+    const db = await this.ensureDb();
+    const updated = await this.col<UserDoc>(db, 'users').findOneAndUpdate(
+      { _id: { $eq: uid } },
+      { $set: { personalSkills: skills, updatedAt: new Date() } },
+      { returnDocument: 'after' },
+    );
+    if (!updated) throw makeAuthError('User account not found.', 404, 'not_found');
+    return Array.isArray(updated.personalSkills) ? updated.personalSkills : [];
+  }
+
+  async getSystemSkills(): Promise<AiSkill[]> {
+    const db = await this.ensureDb();
+    const config = await this.col<SystemSkillsDoc>(db, 'aiSettings').findOne({
+      _id: { $eq: 'global-skills' },
+    });
+    return Array.isArray(config?.skills) ? config.skills : [];
+  }
+
+  async setSystemSkills(skills: AiSkill[]): Promise<AiSkill[]> {
+    const db = await this.ensureDb();
+    await this.col<SystemSkillsDoc>(db, 'aiSettings').updateOne(
+      { _id: { $eq: 'global-skills' } },
+      { $set: { skills, updatedAt: new Date() } },
+      { upsert: true },
+    );
+    return skills;
   }
 
   async listStories(uid: string): Promise<StoryProject[]> {

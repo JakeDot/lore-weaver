@@ -14,6 +14,8 @@ import type {
   SupportedModelId,
   TtsVoiceName,
 } from '../src/types/story.ts';
+import { appendManagedSkillInstructions } from './aiSkills.ts';
+import type { SkillAwareModelConfig } from './aiSkills.ts';
 
 const DEFAULT_MODEL: SupportedModelId = 'gemini-4-hydrogen';
 
@@ -398,7 +400,7 @@ interface RawUniverseResponse {
 
 export async function deduceUniverseAndCast(
   input: DeduceUniverseInput,
-  modelConfig?: Partial<ModelConfig>,
+  modelConfig?: SkillAwareModelConfig,
 ): Promise<StorySnapshot> {
   const ai = getClient();
   const { model, thinkingLevel } = resolveModelConfig(modelConfig, ThinkingLevel.MEDIUM);
@@ -462,8 +464,10 @@ Tasks:
     model,
     contents: prompt,
     config: {
-      systemInstruction:
+      systemInstruction: appendManagedSkillInstructions(
         'You are a master interactive novelist, canon archivist, and continuity director. Generate rich literary prose free of clichés, faithfully honor fictional canon psychology (both strengths and flaws), and maintain a rigorous Cross-Index.',
+        modelConfig,
+      ),
       ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
       responseMimeType: 'application/json',
       responseSchema: {
@@ -683,7 +687,7 @@ export interface DeduceCharacterInput {
 
 export async function deduceSingleCharacter(
   input: DeduceCharacterInput,
-  modelConfig?: Partial<ModelConfig>,
+  modelConfig?: SkillAwareModelConfig,
 ): Promise<Omit<CharacterProfile, 'id'>> {
   const ai = getClient();
   const { model, thinkingLevel } = resolveModelConfig(modelConfig, ThinkingLevel.LOW);
@@ -711,8 +715,10 @@ If "${input.name}" is a known canon character from "${input.universe}", faithful
     model,
     contents: prompt,
     config: {
-      systemInstruction:
+      systemInstruction: appendManagedSkillInstructions(
         'You are a character psychologist and fictional canon archivist. Deduce complete, balanced character profiles with authentic flaws and strengths.',
+        modelConfig,
+      ),
       ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
       responseMimeType: 'application/json',
       responseSchema: {
@@ -832,7 +838,7 @@ export async function advanceNarrative(
   snapshot: StorySnapshot,
   userAction: string,
   selectedChoiceId: string | null,
-  modelConfig?: Partial<ModelConfig>,
+  modelConfig?: SkillAwareModelConfig,
 ): Promise<AdvanceStoryResult> {
   const ai = getClient();
   const { model, thinkingLevel } = resolveModelConfig(modelConfig, ThinkingLevel.HIGH);
@@ -890,8 +896,10 @@ INSTRUCTIONS:
     model,
     contents: prompt,
     config: {
-      systemInstruction:
+      systemInstruction: appendManagedSkillInstructions(
         'You are an interactive narrative director and continuity guardian. Every scene must obey the Cross-Index, respect character flaws and inventories, and smoothly evolve the living story world.',
+        modelConfig,
+      ),
       ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
       responseMimeType: 'application/json',
       responseSchema: {
@@ -1234,7 +1242,7 @@ INSTRUCTIONS:
 
 export async function auditContinuity(
   snapshot: StorySnapshot,
-  modelConfig?: Partial<ModelConfig>,
+  modelConfig?: SkillAwareModelConfig,
 ): Promise<ContinuityAuditReport> {
   const ai = getClient();
   const { model, thinkingLevel } = resolveModelConfig(modelConfig, ThinkingLevel.MEDIUM);
@@ -1276,8 +1284,10 @@ Return a crisp summary and concrete findings.
     model,
     contents: prompt,
     config: {
-      systemInstruction:
+      systemInstruction: appendManagedSkillInstructions(
         'You are a meticulous continuity editor auditing a narrative manuscript against its Cross-Index and character sheets.',
+        modelConfig,
+      ),
       ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
       responseMimeType: 'application/json',
       responseSchema: {
@@ -1390,7 +1400,7 @@ interface RawRewriteResponse {
 
 export async function rewriteSceneRetroactively(
   input: RewriteSceneInput,
-  modelConfig?: Partial<ModelConfig>,
+  modelConfig?: SkillAwareModelConfig,
 ): Promise<RewriteSceneResult> {
   const ai = getClient();
   const { model, thinkingLevel } = resolveModelConfig(modelConfig, ThinkingLevel.HIGH);
@@ -1504,8 +1514,10 @@ INSTRUCTIONS:
     model,
     contents: prompt,
     config: {
-      systemInstruction:
+      systemInstruction: appendManagedSkillInstructions(
         'You are a meticulous narrative editor and continuity director performing a retroactive scene rewrite. Seamlessly weave the author’s manual correction into literary prose while honoring all Cross-Index rules and character voices.',
+        modelConfig,
+      ),
       ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
       responseMimeType: 'application/json',
       responseSchema: {
@@ -2252,7 +2264,7 @@ export interface IllustrationPromptResult {
 
 export async function generateIllustrationPrompt(
   input: GenerateIllustrationPromptInput,
-  modelConfig?: Partial<ModelConfig>,
+  modelConfig?: SkillAwareModelConfig,
 ): Promise<IllustrationPromptResult> {
   const ai = getClient();
   const { model, thinkingLevel } = resolveModelConfig(modelConfig, ThinkingLevel.LOW);
@@ -2360,8 +2372,10 @@ INSTRUCTIONS:
     model,
     contents: prompt,
     config: {
-      systemInstruction:
+      systemInstruction: appendManagedSkillInstructions(
         'You are an editorial art director and fictional canon archivist creating faithful, visually specific book illustration briefs that strictly obey story continuity.',
+        modelConfig,
+      ),
       ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
       responseMimeType: 'application/json',
       responseSchema: {
@@ -2460,7 +2474,7 @@ function extractImageFromInteraction(interaction: unknown): {
 
 export async function generateIllustrationImage(
   input: GenerateIllustrationImageInput,
-  modelConfig?: Partial<ModelConfig>,
+  modelConfig?: SkillAwareModelConfig,
 ): Promise<GeneratedIllustrationImageResult> {
   const aspectRatio: IllustrationAspectRatio =
     input.aspectRatio === '4:3' ||
@@ -2513,6 +2527,9 @@ export async function generateIllustrationImage(
   const renderPrompt = [
     brief.prompt,
     brief.artStyle ? `Art medium and style: ${brief.artStyle}.` : '',
+    modelConfig?.managedSkillInstructions
+      ? `Apply these relevant supplementary skills when shaping the image:\n${modelConfig.managedSkillInstructions}`
+      : '',
     'No overlaid text, no captions, no borders, no watermarks.',
   ]
     .filter(Boolean)
@@ -2596,7 +2613,7 @@ export async function enrichImportedStory(
     premiseHint?: string;
     sampleText: string;
   },
-  modelConfig?: Partial<ModelConfig>,
+  modelConfig?: SkillAwareModelConfig,
 ): Promise<ImportedStoryEnrichmentPayload> {
   const ai = getClient();
   const { model, thinkingLevel } = resolveModelConfig(modelConfig, ThinkingLevel.LOW);
@@ -2626,8 +2643,10 @@ Tasks:
     model,
     contents: prompt,
     config: {
-      systemInstruction:
+      systemInstruction: appendManagedSkillInstructions(
         'You are a literary archivist and continuity director. Analyze the provided story excerpt faithfully without inventing contradictory canon facts.',
+        modelConfig,
+      ),
       ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
       responseMimeType: 'application/json',
       responseSchema: {
@@ -2747,7 +2766,7 @@ Tasks:
 export async function generateBranchContinuation(
   snapshot: StorySnapshot,
   targetTurnId?: string,
-  modelConfig?: Partial<ModelConfig>,
+  modelConfig?: SkillAwareModelConfig,
 ): Promise<{ suggestions: Array<{ label: string; intent: string; proseSuggestion: string }> }> {
   const ai = getClient();
   const { model, thinkingLevel } = resolveModelConfig(
@@ -2773,8 +2792,10 @@ Task: Generate 3 distinct AI-assisted branch continuation suggestions matching t
     model,
     contents: prompt,
     config: {
-      systemInstruction:
+      systemInstruction: appendManagedSkillInstructions(
         'You are an expert creative writing partner and narrative continuation architect.',
+        modelConfig,
+      ),
       ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
       responseMimeType: 'application/json',
       responseSchema: {

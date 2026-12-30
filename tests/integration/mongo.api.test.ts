@@ -18,6 +18,7 @@ import type { DataStore, StoredUserSettings } from '../../server/mongoStore';
 import type {
   AdminStorySummary,
   AdminUserSummary,
+  AiSkill,
   CommentModerationStatus,
   PublicStoryWork,
   StoryComment,
@@ -46,6 +47,7 @@ function createMemoryDataStore(): DataStore & {
       passwordHash: string;
       createdAtMs: number;
       settings: StoredUserSettings;
+      personalSkills?: AiSkill[];
     }
   >();
   const usersByEmail = new Map<string, string>();
@@ -55,6 +57,7 @@ function createMemoryDataStore(): DataStore & {
   const comments = new Map<string, StoryComment[]>();
   const kudos = new Set<string>();
   const reactions = new Map<string, Set<string>>(); // `${publicId}:${reactionKey}` -> Set<actorId>
+  let systemSkills: AiSkill[] = [];
 
   const sanitizePublicMembers = (members?: StoryMember[]): StoryMember[] =>
     (members ?? []).map((m) => ({
@@ -245,6 +248,24 @@ function createMemoryDataStore(): DataStore & {
       record.settings = { ...record.settings, ...patch, role: record.role };
       if (patch.username !== undefined) record.username = patch.username;
       return record.settings;
+    },
+    async getPersonalSkills(uid) {
+      const record = users.get(uid);
+      if (!record) throw makeAuthError('Not found', 404, 'not_found');
+      return record.personalSkills ?? [];
+    },
+    async setPersonalSkills(uid, skills) {
+      const record = users.get(uid);
+      if (!record) throw makeAuthError('Not found', 404, 'not_found');
+      record.personalSkills = skills;
+      return skills;
+    },
+    async getSystemSkills() {
+      return systemSkills;
+    },
+    async setSystemSkills(skills) {
+      systemSkills = skills;
+      return skills;
     },
     async listStories(uid) {
       return Array.from(stories.get(uid)?.values() ?? []);
@@ -596,12 +617,31 @@ describe('server MongoDB API routes, password hashing, and RBAC', () => {
   let baseUrl = '';
   let adminEmail = 'admin-test@folio-and-canon.local';
   let adminPassword = '';
+  let lastSkillAwareConfig: { managedSkillInstructions?: string } | undefined;
 
   beforeAll(async () => {
     adminPassword = crypto.randomBytes(16).toString('base64url');
     const store = createMemoryDataStore();
     await store.seedAdmin(adminEmail, adminPassword);
-    const app = createApiApp({ store });
+    const app = createApiApp({
+      store,
+      handlers: {
+        deduceUniverseAndCast: async (input, modelConfig) => {
+          lastSkillAwareConfig = modelConfig;
+          return {
+            title: input.title || 'Test Story',
+            universe: input.universe,
+            setting: input.setting,
+            tone: input.tone,
+            premise: input.premise,
+            protagonistId: 'test-character',
+            turns: [],
+            characters: [],
+            crossIndex: [],
+          };
+        },
+      },
+    });
     server = http.createServer(app);
     await new Promise<void>((resolve) => {
       server.listen(0, '127.0.0.1', () => resolve());
@@ -635,6 +675,89 @@ describe('server MongoDB API routes, password hashing, and RBAC', () => {
 
     const adminUnauth = await fetch(`${baseUrl}/api/admin/stories`);
     expect(adminUnauth.status).toBe(401);
+  });
+
+  it('keeps personal skills private and restricts system skill management to admins', async () => {
+    const registration = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'skills-user@example.com',
+        password: 'strong-password-skills',
+      }),
+    });
+    const userToken = ((await registration.json()) as { token: string }).token;
+    const userHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${userToken}`,
+    };
+    const adminLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: adminEmail, password: adminPassword }),
+    });
+    const adminToken = ((await adminLogin.json()) as { token: string }).token;
+    const adminHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    };
+
+    const savedPersonal = await fetch(`${baseUrl}/api/auth/skills`, {
+      method: 'PUT',
+      headers: userHeaders,
+      body: JSON.stringify({
+        skills: [{ id: 'personal-style', name: 'Concise prose', instructions: 'Prefer concise paragraphs.' }],
+      }),
+    });
+    expect(savedPersonal.status).toBe(200);
+    const personalData = (await savedPersonal.json()) as { personalSkills: Array<{ id: string }> };
+    expect(personalData.personalSkills.map((skill) => skill.id)).toEqual(['personal-style']);
+
+    const forbiddenUpdate = await fetch(`${baseUrl}/api/admin/skills`, {
+      method: 'PUT',
+      headers: userHeaders,
+      body: JSON.stringify({ skills: [] }),
+    });
+    expect(forbiddenUpdate.status).toBe(403);
+
+    const savedSystem = await fetch(`${baseUrl}/api/admin/skills`, {
+      method: 'PUT',
+      headers: adminHeaders,
+      body: JSON.stringify({
+        skills: [{ id: 'global-tone', name: 'Continuity', instructions: 'Preserve established story facts.' }],
+      }),
+    });
+    expect(savedSystem.status).toBe(200);
+
+    const loadedSkills = await fetch(`${baseUrl}/api/auth/skills`, { headers: userHeaders });
+    const loadedData = (await loadedSkills.json()) as {
+      systemSkills: Array<{ id: string }>;
+      personalSkills: Array<{ id: string }>;
+    };
+    expect(loadedData.systemSkills.map((skill) => skill.id)).toEqual(['global-tone']);
+    expect(loadedData.personalSkills.map((skill) => skill.id)).toEqual(['personal-style']);
+
+    const generated = await fetch(`${baseUrl}/api/story/deduce-universe`, {
+      method: 'POST',
+      headers: userHeaders,
+      body: JSON.stringify({
+        universe: 'Original',
+        setting: 'A harbor',
+        premise: 'A lighthouse keeper receives a letter.',
+      }),
+    });
+    expect(generated.status).toBe(200);
+    expect(lastSkillAwareConfig?.managedSkillInstructions).toContain('Preserve established story facts.');
+    expect(lastSkillAwareConfig?.managedSkillInstructions).toContain('Prefer concise paragraphs.');
+
+    const invalidSkills = await fetch(`${baseUrl}/api/auth/skills`, {
+      method: 'PUT',
+      headers: userHeaders,
+      body: JSON.stringify({
+        skills: [{ id: 'bad id', name: 'Invalid', instructions: 'Reject invalid identifiers.' }],
+      }),
+    });
+    expect(invalidSkills.status).toBe(400);
   });
 
   it('supports register, login, story CRUD, public story publishing, comments, kudos, and cross-user isolation', async () => {

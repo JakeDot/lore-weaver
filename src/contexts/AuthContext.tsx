@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import {
   AdminStorySummary,
   AdminUserSummary,
+  AiSkill,
   CollaborationSession,
   CommentModerationStatus,
   CommentTargetType,
@@ -131,6 +132,9 @@ interface AuthContextValue {
     role: StoryRole,
   ) => Promise<StoryMember[]>;
   removeStoryMember: (publicId: string, targetUid: string) => Promise<StoryMember[]>;
+  loadAiSkills: () => Promise<{ systemSkills: AiSkill[]; personalSkills: AiSkill[] }>;
+  savePersonalAiSkills: (skills: AiSkill[]) => Promise<AiSkill[]>;
+  saveSystemAiSkills: (skills: AiSkill[]) => Promise<AiSkill[]>;
   listAdminUsers: () => Promise<AdminUserSummary[]>;
   updateAdminUserRole: (uid: string, role: UserRole) => Promise<AdminUserSummary>;
   listAdminStories: () => Promise<AdminStorySummary[]>;
@@ -890,6 +894,38 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [],
   );
 
+  const loadAiSkills = useCallback(async () => {
+    if (!databaseConfigured || !user) return { systemSkills: [], personalSkills: [] };
+    return apiRequest<{ systemSkills: AiSkill[]; personalSkills: AiSkill[] }>(
+      'GET',
+      '/api/auth/skills',
+    );
+  }, [databaseConfigured, user]);
+
+  const savePersonalAiSkills = useCallback(
+    async (skills: AiSkill[]) => {
+      const data = await apiRequest<{ personalSkills: AiSkill[] }>(
+        'PUT',
+        '/api/auth/skills',
+        { skills },
+      );
+      return data.personalSkills;
+    },
+    [],
+  );
+
+  const saveSystemAiSkills = useCallback(
+    async (skills: AiSkill[]) => {
+      const data = await apiRequest<{ skills: AiSkill[] }>(
+        'PUT',
+        '/api/admin/skills',
+        { skills },
+      );
+      return data.skills;
+    },
+    [],
+  );
+
   const listAdminUsers = useCallback(async (): Promise<AdminUserSummary[]> => {
     if (!databaseConfigured || !user || user.role !== 'admin') return [];
     const data = await apiRequest<{ users: AdminUserSummary[] }>('GET', '/api/admin/users');
@@ -1214,6 +1250,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         listStoryMembers,
         assignStoryMember,
         removeStoryMember,
+        loadAiSkills,
+        savePersonalAiSkills,
+        saveSystemAiSkills,
         listAdminUsers,
         updateAdminUserRole,
         listAdminStories,

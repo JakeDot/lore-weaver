@@ -7,6 +7,7 @@ import { registerGitRoutes } from './git/gitHttpRoutes.ts';
 import { parseAndValidateImagePayload } from './mediaUtils.ts';
 import { getDefaultMongoStore } from './mongoStore.ts';
 import type { DataStore } from './mongoStore.ts';
+import { withManagedSkillInstructions } from './aiSkills.ts';
 import { ConcurrencyLimiter, FixedWindowRateLimiter } from './rateLimit.ts';
 import {
   advanceNarrative,
@@ -39,7 +40,9 @@ import {
   validateRewriteSceneBody,
   validateTranscribeBody,
   validateTtsBody,
+  validateModelConfigInput,
 } from './validation.ts';
+import type { ModelConfig } from '../src/types/story.ts';
 
 interface RequestWithSecurity extends express.Request {
   requestId?: string;
@@ -144,6 +147,21 @@ function classifyAiError(err: unknown): {
 export function createApiApp(options: ApiAppOptions = {}): express.Express {
   const app = express();
   const store = options.store ?? getDefaultMongoStore();
+  const getSkillAwareModelConfig = async (
+    req: express.Request,
+    modelConfig?: Partial<ModelConfig>,
+  ) => {
+    const config = modelConfig
+      ? { model: modelConfig.model, thinkingLevel: modelConfig.thinkingLevel }
+      : undefined;
+    if (!store.isConfigured()) return withManagedSkillInstructions(config, [], []);
+    const uid = (req as RequestWithSecurity).authUser?.uid;
+    const [systemSkills, personalSkills] = await Promise.all([
+      store.getSystemSkills(),
+      uid ? store.getPersonalSkills(uid) : Promise.resolve([]),
+    ]);
+    return withManagedSkillInstructions(config, systemSkills, personalSkills);
+  };
   const verifyToken =
     options.verifyToken ?? ((token: string) => store.verifySessionToken(token));
   const standardRateLimiter =
@@ -386,7 +404,7 @@ export function createApiApp(options: ApiAppOptions = {}): express.Express {
               initialChapterTitle: checked.value.initialChapterTitle,
               seedCharacters: checked.value.seedCharacters,
             },
-            checked.value.modelConfig,
+            await getSkillAwareModelConfig(req, checked.value.modelConfig),
           );
           return res.json({ snapshot });
         } catch (err) {
@@ -433,7 +451,7 @@ export function createApiApp(options: ApiAppOptions = {}): express.Express {
               existingPros: checked.value.existingPros,
               existingFlaws: checked.value.existingFlaws,
             },
-            checked.value.modelConfig,
+            await getSkillAwareModelConfig(req, checked.value.modelConfig),
           );
           return res.json({ character });
         } catch (err) {
@@ -471,7 +489,7 @@ export function createApiApp(options: ApiAppOptions = {}): express.Express {
             checked.value.snapshot,
             checked.value.userAction,
             checked.value.selectedChoiceId,
-            checked.value.modelConfig,
+            await getSkillAwareModelConfig(req, checked.value.modelConfig),
           );
           return res.json(result);
         } catch (err) {
@@ -501,7 +519,19 @@ export function createApiApp(options: ApiAppOptions = {}): express.Express {
       }
       return withConcurrency(req, res, async () => {
         try {
-          const result = await handlers.generateBranchContinuation(snapshot, targetTurnId, req.body?.modelConfig);
+          const checkedConfig = validateModelConfigInput(req.body?.modelConfig);
+          if (!checkedConfig.ok) {
+            return res.status(400).json({
+              error: checkedConfig.error,
+              code: 'invalid_request',
+              requestId,
+            });
+          }
+          const result = await handlers.generateBranchContinuation(
+            snapshot,
+            targetTurnId,
+            await getSkillAwareModelConfig(req, checkedConfig.value),
+          );
           return res.json(result);
         } catch (err) {
           const { status, code } = classifyAiError(err);
@@ -536,7 +566,7 @@ export function createApiApp(options: ApiAppOptions = {}): express.Express {
         try {
           const report = await handlers.auditContinuity(
             checked.value.snapshot,
-            checked.value.modelConfig,
+            await getSkillAwareModelConfig(req, checked.value.modelConfig),
           );
           return res.json({ report });
         } catch (err) {
@@ -578,7 +608,7 @@ export function createApiApp(options: ApiAppOptions = {}): express.Express {
               editedFields: checked.value.editedFields,
               newLoreCorrection: checked.value.newLoreCorrection,
             },
-            checked.value.modelConfig,
+            await getSkillAwareModelConfig(req, checked.value.modelConfig),
           );
           return res.json(result);
         } catch (err) {
@@ -706,7 +736,7 @@ export function createApiApp(options: ApiAppOptions = {}): express.Express {
               chapterId: checked.value.chapterId,
               stylePreference: checked.value.stylePreference,
             },
-            checked.value.modelConfig,
+            await getSkillAwareModelConfig(req, checked.value.modelConfig),
           );
           return res.json({ result });
         } catch (err) {
@@ -752,7 +782,7 @@ export function createApiApp(options: ApiAppOptions = {}): express.Express {
               artStyle: checked.value.artStyle,
               aspectRatio: checked.value.aspectRatio,
             },
-            checked.value.modelConfig,
+            await getSkillAwareModelConfig(req, checked.value.modelConfig),
           );
 
           const targetSlug =
@@ -871,7 +901,7 @@ export function createApiApp(options: ApiAppOptions = {}): express.Express {
               tone: checked.value.tone,
               isPrivate: checked.value.isPrivate,
               enrichWithAi: shouldEnrich,
-              modelConfig: checked.value.modelConfig,
+              modelConfig: await getSkillAwareModelConfig(req, checked.value.modelConfig),
               enricher: shouldEnrich ? handlers.enrichImportedStory : undefined,
             },
           });
@@ -921,7 +951,7 @@ export function createApiApp(options: ApiAppOptions = {}): express.Express {
               tone: checked.value.tone,
               isPrivate: checked.value.isPrivate,
               enrichWithAi: shouldEnrich,
-              modelConfig: checked.value.modelConfig,
+              modelConfig: await getSkillAwareModelConfig(req, checked.value.modelConfig),
               enricher: shouldEnrich ? handlers.enrichImportedStory : undefined,
             },
           });

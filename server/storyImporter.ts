@@ -11,13 +11,13 @@ import type {
   CharacterProfile,
   CrossIndexCategory,
   CrossIndexEntry,
-  ModelConfig,
   StoryChapter,
   StoryChoice,
   StoryProject,
   StoryTags,
   StoryTurn,
 } from '../src/types/story.ts';
+import type { SkillAwareModelConfig } from './aiSkills.ts';
 import {
   AO3_CATEGORIES,
   AO3_RATINGS,
@@ -103,7 +103,7 @@ export type StoryEnricherFn = (
     premiseHint?: string;
     sampleText: string;
   },
-  modelConfig?: Partial<ModelConfig>,
+  modelConfig?: SkillAwareModelConfig,
 ) => Promise<ImportedStoryEnrichment>;
 
 export interface ImportStoryOptions {
@@ -113,7 +113,7 @@ export interface ImportStoryOptions {
   tone?: string;
   isPrivate?: boolean;
   enrichWithAi?: boolean;
-  modelConfig?: Partial<ModelConfig>;
+  modelConfig?: SkillAwareModelConfig;
   enricher?: StoryEnricherFn;
 }
 

@@ -18,6 +18,7 @@ import { useModalScrollLock } from '../hooks/useModalScrollLock';
 import { ModelConfig } from '../types/story';
 import { AuthCredentialsForm } from './AuthCredentialsForm';
 import { AdminConsolePanel } from './AdminConsolePanel';
+import { AiSkillsPanel } from './AiSkillsPanel';
 
 interface AccountSettingsModalProps {
   isOpen: boolean;
@@ -343,6 +344,8 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                   </div>
                 )}
               </section>
+
+              <AiSkillsPanel mode="personal" />
 
               {isAdmin && (
                 <AdminConsolePanel onStoryChanged={onAdminStoryChanged} />

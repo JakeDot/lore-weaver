@@ -7,6 +7,7 @@ import {
   Pencil,
   RefreshCw,
   Shield,
+  Sparkles,
   Trash2,
   Users,
   X,
@@ -14,6 +15,7 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { AdminStorySummary, AdminUserSummary, StoryProject, UserRole } from '../types/story';
 import { getPublicStoryIdForProject } from '../utils/communityStore';
+import { AiSkillsPanel } from './AiSkillsPanel';
 
 interface AdminConsolePanelProps {
   onStoryChanged?: () => void;
@@ -31,7 +33,7 @@ export const AdminConsolePanel: React.FC<AdminConsolePanelProps> = ({ onStoryCha
     syncPublicStoryListing,
   } = useAuth();
 
-  const [tab, setTab] = useState<'stories' | 'users'>('stories');
+  const [tab, setTab] = useState<'stories' | 'users' | 'skills'>('stories');
   const [stories, setStories] = useState<AdminStorySummary[]>([]);
   const [users, setUsers] = useState<AdminUserSummary[]>([]);
   const [loading, setLoading] = useState(false);
@@ -204,6 +206,18 @@ export const AdminConsolePanel: React.FC<AdminConsolePanelProps> = ({ onStoryCha
         >
           <Users className="w-3.5 h-3.5" />
           Users &amp; Roles ({users.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('skills')}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+            tab === 'skills'
+              ? 'bg-[#EFF6FF] dark:bg-[#172554]/60 text-[#1D4ED8] dark:text-[#60A5FA] border border-[#BFDBFE] dark:border-[#1E40AF]/70'
+              : 'text-[#4B5563] dark:text-[#CBD5E1] hover:bg-neutral-100 dark:hover:bg-[#1E293B] border border-transparent'
+          }`}
+        >
+          <Sparkles className="w-3.5 h-3.5" />
+          AI Skills
         </button>
       </div>
 
@@ -402,7 +416,7 @@ export const AdminConsolePanel: React.FC<AdminConsolePanelProps> = ({ onStoryCha
             })
           )}
         </div>
-      ) : (
+      ) : tab === 'users' ? (
         <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
           {users.map((u) => {
             const isSelf = user?.uid === u.uid;
@@ -441,6 +455,8 @@ export const AdminConsolePanel: React.FC<AdminConsolePanelProps> = ({ onStoryCha
             );
           })}
         </div>
+      ) : (
+        <AiSkillsPanel mode="system" />
       )}
     </section>
   );
