@@ -17,7 +17,7 @@ import {
   pktSideband,
   ZERO_HASH,
 } from './gitProtocol.ts';
-import { GitRepoService, PushRefCommand } from './gitRepoService.ts';
+import { GitRepoService, type PushRefCommand } from './gitRepoService.ts';
 import type { StoredGitObjectRecord } from './gitStore.ts';
 import { escapeHtml, renderMarkdownToSafeHtml } from './markdownSerializer.ts';
 

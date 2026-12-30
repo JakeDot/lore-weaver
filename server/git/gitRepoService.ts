@@ -25,21 +25,21 @@ import {
   buildTreeBuffer,
   formatGitIdent,
   GIT_HASH_RE,
-  GitTreeEntry,
+  type GitTreeEntry,
   hashGitObject,
   parseCommitBuffer,
   parsePackfile,
   parseTagBuffer,
   parseTreeBuffer,
-  StoredGitObject,
+  type StoredGitObject,
   ZERO_HASH,
 } from './gitProtocol.ts';
 import {
-  GitObjectDisplayHint,
+  type GitObjectDisplayHint,
   GitObjectStore,
-  GitVisibility,
-  StoredGitObjectRecord,
-  StoredGitRef,
+  type GitVisibility,
+  type StoredGitObjectRecord,
+  type StoredGitRef,
 } from './gitStore.ts';
 import {
   buildChapterFilename,
