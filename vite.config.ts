@@ -21,8 +21,8 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'Folio & Canon',
-          short_name: 'Folio Canon',
+          name: 'Lore Weaver',
+          short_name: 'Lore Weaver',
           description:
             'An interactive storytelling studio with canon-aware character deduction, branching narrative choices, save points, and a universe continuity cross-index.',
           lang: 'en',

@@ -291,7 +291,7 @@ export function buildCuratedShowcaseWorks(
       communityState.kudoCountsByStoryId[publicId] ?? INITIAL_KUDO_COUNTS[publicId] ?? 12;
     return storyProjectToPublicWork(base, {
       ownerUid: `curator-${tpl.id}`,
-      authorName: 'Folio & Canon Editorial',
+      authorName: 'Lore Weaver Editorial',
       kudosCount,
       commentCount: comments.length,
       isLocalSeed: true,

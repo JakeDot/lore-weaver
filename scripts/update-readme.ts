@@ -242,9 +242,9 @@ function buildReadmeMarkdown(metrics: VitestSuiteMetrics): string {
     )
     .join('\n');
 
-  return `# Folio & Canon
+  return `# Lore Weaver
 
-**Folio & Canon** is a full-stack interactive storytelling studio, continuity ledger, and real-time collaborative writing platform for canon-aware fiction and original worldbuilding. Built with React 19, TypeScript, Vite 8, Tailwind CSS v4, Express, WebSockets (\`ws\`), Firebase Auth/Firestore, and \`@google/genai\`, it tracks characters, inventories, locations, timelines, and canonical rules across branching scenes.
+**Lore Weaver** is a full-stack interactive storytelling studio, continuity ledger, and real-time collaborative writing platform for canon-aware fiction and original worldbuilding. Built with React 19, TypeScript, Vite 8, Tailwind CSS v4, Express, WebSockets (\`ws\`), Firebase Auth/Firestore, and \`@google/genai\`, it tracks characters, inventories, locations, timelines, and canonical rules across branching scenes.
 
 ---
 

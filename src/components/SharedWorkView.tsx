@@ -147,7 +147,7 @@ export const SharedWorkView: React.FC<SharedWorkViewProps> = ({
               onClick={onExit}
               className="mt-2 px-4 py-2 text-xs font-medium text-white bg-[#1D4ED8] dark:bg-[#2563EB] hover:bg-[#1E40AF] dark:hover:bg-[#1D4ED8] rounded-lg transition-colors"
             >
-              Open Folio &amp; Canon Studio
+              Open Lore Weaver Studio
             </button>
           </div>
         ) : (

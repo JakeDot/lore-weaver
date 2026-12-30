@@ -61,7 +61,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
             <Smartphone className="w-4 h-4 text-[#1D4ED8] dark:text-[#60A5FA] shrink-0 mt-0.5" />
             <div className="min-w-0">
               <p className="text-xs font-semibold text-[#111827] dark:text-[#F1F5F9]">
-                Install Folio &amp; Canon as an app
+                Install Lore Weaver as an app
               </p>
               <p className="text-xs text-[#6B7280] dark:text-[#94A3B8] mt-0.5">
                 {isInstallable
@@ -114,7 +114,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                     {isIOS ? 'Install on iPhone / iPad' : 'Install on Android (Firefox)'}
                   </h2>
                   <p className="text-xs text-[#6B7280] dark:text-[#94A3B8] mt-0.5">
-                    Run Folio &amp; Canon in its own app window
+                    Run Lore Weaver in its own app window
                   </p>
                 </div>
               </div>
@@ -175,7 +175,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                   <li>
                     Confirm to place{' '}
                     <strong className="text-[#111827] dark:text-[#F1F5F9]">
-                      Folio Canon
+                      Lore Weaver
                     </strong>{' '}
                     on your home screen.
                   </li>

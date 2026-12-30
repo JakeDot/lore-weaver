@@ -171,7 +171,7 @@ export async function seedDatabaseWithSamples(
 
     await store.seedSampleStory(adminUser, base, {
       publicId,
-      authorName: 'Folio & Canon Editorial',
+      authorName: 'Lore Weaver Editorial',
       kudosCount,
       comments,
       wordCount: countWords(base.turns),

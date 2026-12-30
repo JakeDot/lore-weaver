@@ -69,7 +69,7 @@ export const TopNav: React.FC<TopNavProps> = ({
           onClick={() => onSelectTab('discover')}
           className="font-editorial text-xl font-semibold tracking-tight text-[#111827] dark:text-[#F1F5F9] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] dark:focus-visible:ring-[#60A5FA] rounded-sm"
         >
-          Folio &amp; Canon
+          Lore Weaver
         </button>
 
         {/* Zone 2: Navigation links */}

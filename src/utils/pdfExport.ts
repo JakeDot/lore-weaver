@@ -553,7 +553,7 @@ export async function exportStoryToPdf(
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.5);
     doc.setTextColor(156, 163, 175);
-    doc.text(`Folio & Canon · ${project.title}`, marginX, pageHeight - 26);
+    doc.text(`Lore Weaver · ${project.title}`, marginX, pageHeight - 26);
     doc.text(
       `Page ${p} of ${totalPages}`,
       pageWidth - marginX,

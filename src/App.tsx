@@ -2788,7 +2788,7 @@ export default function App() {
         }`}
       >
         <div className="max-w-[1320px] mx-auto flex flex-wrap items-center justify-between gap-3 text-xs text-[#6B7280] dark:text-[#94A3B8]">
-          <span>Folio &amp; Canon · Jakob Mayer, BSc</span>
+          <span>Lore Weaver · Jakob Mayer, BSc</span>
           <div className="flex items-center gap-4">
             <PWAInstallButton variant="footer" />
             <button

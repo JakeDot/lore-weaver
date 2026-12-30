@@ -91,7 +91,7 @@ export const ImpressumModal: React.FC<ImpressumModalProps> = ({
               Grundlegende Richtung (Blattlinie) gemäß § 25 Abs. 4 MedienG
             </h3>
             <p>
-              Folio &amp; Canon ist eine webbasierte Anwendung zum interaktiven
+              Lore Weaver ist eine webbasierte Anwendung zum interaktiven
               Geschichtenerzählen, zur Verwaltung von Charakteren, Kapiteln und
               Weltwissen sowie zur kreativen Textbearbeitung.
             </p>

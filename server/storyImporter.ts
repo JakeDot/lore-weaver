@@ -1841,7 +1841,7 @@ interface PinnedFetchResponse {
 }
 
 const DEFAULT_FETCH_HEADERS = {
-  'User-Agent': 'FolioAndCanon-StoryImporter/1.0 (+https://folioandcanon.local)',
+  'User-Agent': 'LoreWeaver-StoryImporter/1.0 (+https://lore-weaver.ai.studio)',
   Accept:
     'text/html,text/plain,text/markdown,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.oasis.opendocument.text;q=0.9,*/*;q=0.8',
 };
