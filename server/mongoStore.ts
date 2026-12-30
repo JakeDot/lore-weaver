@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import type { Readable } from 'stream';
-import { Collection, Db, Filter, GridFSBucket, MongoClient, ObjectId } from 'mongodb';
+import { Collection, Db, type Filter, GridFSBucket, MongoClient, ObjectId } from 'mongodb';
 import {
   computeMediaSha256,
   isAllowedImageMime,
