@@ -22,6 +22,7 @@ import {
   generateIllustrationPrompt,
   listAvailableModels,
   rewriteSceneRetroactively,
+  runSnapeAgent,
   synthesizeNarrativeSpeech,
   transcribeDictation,
 } from './storyAgent.ts';
@@ -42,6 +43,7 @@ import {
   validateTranscribeBody,
   validateTtsBody,
   validateModelConfigInput,
+  validateSnapeAgentBody,
 } from './validation.ts';
 import type { ModelConfig } from '../src/types/story.ts';
 
@@ -65,6 +67,7 @@ export interface ApiHandlers {
   importStoryFromFileBuffer: typeof importStoryFromFileBuffer;
   importStoryFromUrl: typeof importStoryFromUrl;
   generateBranchContinuation: typeof generateBranchContinuation;
+  runSnapeAgent: typeof runSnapeAgent;
 }
 
 export interface ApiAppOptions {
@@ -99,6 +102,7 @@ const DEFAULT_HANDLERS: ApiHandlers = {
   importStoryFromFileBuffer,
   importStoryFromUrl,
   generateBranchContinuation,
+  runSnapeAgent,
 };
 
 function redactSensitiveText(input: string): string {
@@ -511,6 +515,38 @@ export function createApiApp(options: ApiAppOptions = {}): express.Express {
           logServerError(req, status, code, err);
           return res.status(status).json({
             error: formatGeminiError(err, 'Failed to advance narrative.'),
+            code,
+            requestId,
+          });
+        }
+      });
+    },
+  );
+
+  app.post(
+    '/api/snape/agent',
+    requireAuth,
+    applyRateLimits(true),
+    jsonSnapshot,
+    async (req, res) => {
+      const requestId = getRequestId(req);
+      const checked = validateSnapeAgentBody(req.body);
+      if (!checked.ok) {
+        return res.status(checked.status ?? 400).json({
+          error: checked.error,
+          code: 'invalid_request',
+          requestId,
+        });
+      }
+      return withConcurrency(req, res, async () => {
+        try {
+          const result = await handlers.runSnapeAgent(checked.value);
+          return res.json({ result });
+        } catch (err) {
+          const { status, code } = classifyAiError(err);
+          logServerError(req, status, code, err);
+          return res.status(status).json({
+            error: formatGeminiError(err, 'Snape agent could not complete the workspace task.'),
             code,
             requestId,
           });

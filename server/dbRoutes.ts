@@ -356,6 +356,17 @@ export function registerDatabaseRoutes(
     if (typeof req.body.username === 'string') {
       patch.username = req.body.username.trim().slice(0, 40);
     }
+    if (typeof req.body.customPhotoURL === 'string') {
+      const customPhotoURL = req.body.customPhotoURL.trim();
+      if (customPhotoURL && !/^\/api\/media\/[a-f0-9]{24}$/i.test(customPhotoURL)) {
+        return res.status(400).json({
+          error: 'Profile pictures must use an uploaded Lore Weaver media image.',
+          code: 'invalid_profile_picture',
+          requestId: getRequestId(req),
+        });
+      }
+      patch.customPhotoURL = customPhotoURL;
+    }
     if (typeof req.body.preferredModel === 'string' && req.body.preferredModel.trim()) {
       patch.preferredModel = req.body.preferredModel.trim().slice(0, 100);
     }

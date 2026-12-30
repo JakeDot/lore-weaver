@@ -57,6 +57,7 @@ export interface StoredUserSettings {
   username?: string;
   email: string;
   photoURL?: string;
+  customPhotoURL?: string;
   role: UserRole;
   preferredModel: string;
   thinkingLevel: ModelThinkingLevel;
@@ -69,6 +70,7 @@ export interface StoredUserSettings {
 export interface UserSettingsPatch {
   username?: string;
   preferredModel?: string;
+  customPhotoURL?: string;
   thinkingLevel?: ModelThinkingLevel;
   preferredVoice?: TtsVoiceName;
   autoPlayNarration?: boolean;
@@ -150,6 +152,7 @@ interface UserDoc {
   displayName: string;
   username?: string;
   photoURL?: string;
+  customPhotoURL?: string;
   role?: UserRole;
   passwordHash?: string;
   googleSub?: string;
@@ -334,6 +337,7 @@ function toPublicUser(doc: UserDoc): VerifiedUser {
     displayName: doc.displayName,
     username: doc.username,
     photoURL: doc.photoURL,
+    customPhotoURL: doc.customPhotoURL,
     role: normalizeRole(doc.role),
     emailVerified: true,
   };
@@ -346,6 +350,7 @@ function toPublicSettings(doc: UserDoc): StoredUserSettings {
     username: doc.username,
     email: doc.email,
     photoURL: doc.photoURL,
+    customPhotoURL: doc.customPhotoURL,
     role: normalizeRole(doc.role),
     preferredModel: doc.preferredModel,
     thinkingLevel: doc.thinkingLevel,
@@ -1125,6 +1130,7 @@ export class MongoDataStore implements DataStore {
     const users = this.col<UserDoc>(db, 'users');
 
     const setFields: Record<string, unknown> = { updatedAt: new Date() };
+    const unsetFields: Record<string, ''> = {};
     if (patch.username !== undefined) {
       const clean = patch.username.trim().slice(0, 40);
       setFields.username = clean;
@@ -1132,6 +1138,13 @@ export class MongoDataStore implements DataStore {
     }
     if (patch.preferredModel !== undefined) {
       setFields.preferredModel = patch.preferredModel.trim().slice(0, 100);
+    }
+    if (patch.customPhotoURL !== undefined) {
+      if (patch.customPhotoURL) {
+        setFields.customPhotoURL = patch.customPhotoURL;
+      } else {
+        unsetFields.customPhotoURL = '';
+      }
     }
     if (patch.thinkingLevel !== undefined) {
       setFields.thinkingLevel = patch.thinkingLevel;
@@ -1151,7 +1164,10 @@ export class MongoDataStore implements DataStore {
 
     const updated = await users.findOneAndUpdate(
       { _id: { $eq: uid } },
-      { $set: setFields },
+      {
+        $set: setFields,
+        ...(Object.keys(unsetFields).length > 0 ? { $unset: unsetFields } : {}),
+      },
       { returnDocument: 'after' },
     );
     if (!updated) {

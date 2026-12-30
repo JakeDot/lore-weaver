@@ -1264,11 +1264,13 @@ snape_api_request() {
     snape_load_token
   fi
   local -a args
-  args=(--silent --show-error --connect-timeout 10 --max-time 30 -X "$method" -H 'Accept: application/json')
+  args=(--silent --show-error --connect-timeout 10 --max-time "${SNAPE_API_TIMEOUT:-30}" -X "$method" -H 'Accept: application/json')
   if [ -n "$SNAPE_ACCESS_TOKEN" ]; then
     args+=(-H "Authorization: Bearer $SNAPE_ACCESS_TOKEN")
   fi
-  if [ -n "$payload" ]; then
+  if [ -n "${SNAPE_PAYLOAD_FILE:-}" ]; then
+    args+=(-H 'Content-Type: application/json' --data-binary "@$SNAPE_PAYLOAD_FILE")
+  elif [ -n "$payload" ]; then
     args+=(-H 'Content-Type: application/json' --data-binary "$payload")
   fi
   if ! response="$(curl "${args[@]}" --write-out $'\n%{http_code}' "$server$path")"; then
@@ -1287,6 +1289,141 @@ except Exception: print("Lore Weaver request failed.")' >&2
       return 1
       ;;
   esac
+}
+
+snape_agent_command() {
+  local story_slug="" instruction="" story_root payload_file response_file applied story_git_dir
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --story)
+        [ "$#" -ge 2 ] || { printf 'Usage: snape agent [--story slug] "instruction"\n' >&2; return 2; }
+        story_slug="$2"
+        shift 2
+        ;;
+      --help|-h)
+        printf 'Usage: snape agent [--story slug] "instruction"\n'
+        return 0
+        ;;
+      --)
+        shift
+        while [ "$#" -gt 0 ]; do
+          instruction="${instruction:+$instruction }$1"
+          shift
+        done
+        ;;
+      *)
+        instruction="${instruction:+$instruction }$1"
+        shift
+        ;;
+    esac
+  done
+  [ -n "$instruction" ] || { printf 'An agent instruction is required.\n' >&2; return 2; }
+
+  find_story_context "$story_slug"
+  if [ -z "$CURRENT_STORY_DIR" ] || [ ! -f "$CURRENT_STORY_DIR/STORY.md" ]; then
+    printf 'Run Snape agent from a story directory or provide --story <slug>.\n' >&2
+    return 2
+  fi
+  story_root="$(cd "$CURRENT_STORY_DIR" && pwd -P)"
+  payload_file="$(mktemp)" || return 1
+  response_file="$(mktemp)" || { rm -f "$payload_file"; return 1; }
+  if ! python3 - "$story_root" "$instruction" > "$payload_file" <<'PY'
+import json, os, re, sys
+root, instruction = sys.argv[1], sys.argv[2]
+files = []
+total = 0
+for current, dirs, names in os.walk(root, followlinks=False):
+    dirs[:] = [d for d in dirs if d != '.git' and not os.path.islink(os.path.join(current, d))]
+    for name in names:
+        full = os.path.join(current, name)
+        if os.path.islink(full) or not name.lower().endswith(('.md', '.txt')):
+            continue
+        rel = os.path.relpath(full, root).replace(os.sep, '/')
+        parts = rel.split('/')
+        if re.search(r'[<>:"|?*\x00-\x1f]', rel) or any(
+            part.endswith(('.', ' ')) or
+            re.match(r'^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$', part, re.I)
+            for part in parts
+        ):
+            raise SystemExit(f'Story file has a path unsupported by Snape: {rel}')
+        with open(full, encoding='utf-8') as source:
+            content = source.read()
+        size = len(content.encode('utf-8'))
+        if size > 100_000:
+            raise SystemExit(f'Story file exceeds the 100 KB agent limit: {rel}')
+        total += size
+        if len(files) >= 50 or total > 500_000:
+            raise SystemExit('Story workspace exceeds Snape agent limits (50 files / 500 KB).')
+        files.append({'path': rel, 'content': content})
+if len(instruction) > 4000:
+    raise SystemExit('Agent instruction exceeds the 4000-character limit.')
+print(json.dumps({'instruction': instruction, 'files': files}, ensure_ascii=False))
+PY
+  then
+    rm -f "$payload_file" "$response_file"
+    return 2
+  fi
+
+  printf 'Snape is working on %s...\n' "$CURRENT_STORY_SLUG" >&2
+  if ! SNAPE_API_TIMEOUT=180 SNAPE_PAYLOAD_FILE="$payload_file" snape_api_request POST /api/snape/agent > "$response_file"; then
+    rm -f "$payload_file" "$response_file"
+    return 1
+  fi
+  applied="$(python3 - "$story_root" "$response_file" <<'PY'
+import json, os, re, stat, sys
+root = os.path.realpath(sys.argv[1])
+with open(sys.argv[2], encoding='utf-8') as response_file:
+    data = json.load(response_file)
+result = data.get('result')
+if not isinstance(result, dict) or not isinstance(result.get('summary'), str) or not isinstance(result.get('edits'), list):
+    raise SystemExit('Lore Weaver returned an invalid Snape agent response.')
+edits = result['edits']
+seen = set()
+prepared = []
+total = 0
+for edit in edits:
+    if not isinstance(edit, dict) or not isinstance(edit.get('path'), str) or not isinstance(edit.get('content'), str):
+        raise SystemExit('Lore Weaver returned a malformed workspace edit.')
+    rel = edit['path']
+    parts = rel.split('/')
+    if not rel or rel != rel.strip() or rel.startswith('/') or '\\' in rel or re.search(r'[<>:"|?*\x00-\x1f]', rel) or any(p in ('', '.', '..') or p.endswith(('.', ' ')) or re.match(r'^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$', p, re.I) for p in parts) or not re.search(r'\.(md|txt)$', rel, re.I) or rel in seen:
+        raise SystemExit(f'Lore Weaver returned an unsafe workspace path: {rel!r}')
+    seen.add(rel)
+    target = os.path.join(root, *parts)
+    parent = os.path.realpath(os.path.dirname(target))
+    if os.path.commonpath((root, parent)) != root or os.path.islink(target):
+        raise SystemExit(f'Refusing to write outside the story workspace: {rel}')
+    content = edit['content']
+    size = len(content.encode('utf-8'))
+    total += size
+    if size > 100_000 or total > 500_000 or len(edits) > 50:
+        raise SystemExit('Agent edits exceed Snape workspace limits.')
+    for line_no, line in enumerate(content.splitlines(), 1):
+        if line.endswith((' ', '\t')) or re.match(r'^(<<<<<<<|=======|>>>>>>>)', line):
+            raise SystemExit(f'Agent edit failed local text checks: {rel}:{line_no}')
+    prepared.append((target, rel, content))
+for target, rel, content in prepared:
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    if os.path.islink(target) or os.path.commonpath((root, os.path.realpath(os.path.dirname(target)))) != root:
+        raise SystemExit(f'Refusing to write through a workspace symlink: {rel}')
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_NOFOLLOW', 0), stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+    with os.fdopen(fd, 'w', encoding='utf-8', newline='') as output:
+        output.write(content)
+print(json.dumps({'summary': result['summary'].strip(), 'paths': [rel for _, rel, _ in prepared]}))
+PY
+)" || { rm -f "$payload_file" "$response_file"; return 1; }
+  rm -f "$payload_file" "$response_file"
+
+  printf '%s\n' "$applied" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["summary"]); [print("  Updated " + p) for p in d["paths"]]'
+  story_git_dir="$(get_story_git_dir "$CURRENT_STORY_DIR" "$CURRENT_STORY_SLUG")"
+  if [ -f "$story_git_dir/HEAD" ]; then
+    git --git-dir="$story_git_dir" --work-tree="$story_root" diff --check || {
+      printf 'Snape edits were written, but git diff --check found issues.\n' >&2
+      return 1
+    }
+  else
+    printf 'Local text checks passed; initialize story Git to enable git diff --check.\n'
+  fi
 }
 
 snape_open_url() {
@@ -1588,6 +1725,10 @@ fi
 case "$cmd" in
   auth)
     snape_auth_command "$@"
+    ;;
+
+  agent)
+    snape_agent_command "$@"
     ;;
 
   community)
@@ -2542,6 +2683,7 @@ Snape CLI (snape.sh) — Lore Weaver Git CLI
 Commands:
   snape auth login [--server URL]           Sign in through Lore Weaver in a browser
   snape auth status|logout                 Inspect or revoke the CLI session
+  snape agent [--story slug] "instruction" Edit and check a local story workspace with Snape
   snape community stories [--json]          List public stories
   snape community comments <id> [options]   Fetch story/chapter/turn comments
   snape community comment <id> <text>       Post an authenticated comment
@@ -2577,6 +2719,7 @@ Snape CLI (snape.sh) — Lore Weaver Git CLI
 Commands:
   snape auth login [--server URL]           Sign in through Lore Weaver in a browser
   snape auth status|logout                 Inspect or revoke the CLI session
+  snape agent [--story slug] "instruction" Edit and check a local story workspace with Snape
   snape community stories [--json]          List public stories
   snape community comments <id> [options]   Fetch story/chapter/turn comments
   snape community comment <id> <text>       Post an authenticated comment
@@ -2722,6 +2865,125 @@ function Invoke-SnapeApi([string]$Method, [string]$Path, $Body = $null, [switch]
     }
     if (-not $message) { $message = $_.Exception.Message }
     throw $message
+  }
+}
+
+function Invoke-SnapeAgent([string[]]$ArgsValue) {
+  $story = ''
+  $instructionParts = [Collections.Generic.List[string]]::new()
+  for ($i = 0; $i -lt $ArgsValue.Length; $i++) {
+    if ($ArgsValue[$i] -eq '--help' -or $ArgsValue[$i] -eq '-h') {
+      Write-Host 'Usage: snape agent [--story slug] "instruction"'
+      return
+    }
+    if ($ArgsValue[$i] -eq '--story') {
+      if ($i + 1 -ge $ArgsValue.Length) { throw 'Usage: snape agent [--story slug] "instruction"' }
+      $i++
+      $story = ConvertTo-Slug $ArgsValue[$i]
+    } else {
+      $instructionParts.Add($ArgsValue[$i])
+    }
+  }
+  $instruction = ($instructionParts -join ' ').Trim()
+  if (-not $instruction) { throw 'An agent instruction is required.' }
+  if ($instruction.Length -gt 4000) { throw 'Agent instruction exceeds the 4000-character limit.' }
+
+  if ($story) {
+    $storyRoot = Join-Path 'stories' $story
+  } elseif (Test-Path -LiteralPath 'STORY.md') {
+    $storyRoot = (Get-Location).Path
+    $story = Split-Path -Leaf $storyRoot
+  } elseif (Test-Path -LiteralPath (Join-Path '..' 'STORY.md')) {
+    $storyRoot = (Resolve-Path '..').Path
+    $story = Split-Path -Leaf $storyRoot
+  } else {
+    throw 'Run Snape agent from a story directory or provide --story <slug>.'
+  }
+  if (-not (Test-Path -LiteralPath (Join-Path $storyRoot 'STORY.md'))) {
+    throw "Story directory does not exist or has no STORY.md: $storyRoot"
+  }
+  $rootPath = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $storyRoot).Path).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+  $workspaceFiles = @()
+  $workspaceBytes = 0
+  foreach ($file in Get-ChildItem -LiteralPath $rootPath -Recurse -File) {
+    if ($file.Extension -notin @('.md', '.MD', '.txt', '.TXT') -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+    $relative = $file.FullName.Substring($rootPath.Length).Replace('\', '/')
+    if (($relative -split '/') -contains '.git') { continue }
+    $content = [IO.File]::ReadAllText($file.FullName, [Text.Encoding]::UTF8)
+    $size = [Text.Encoding]::UTF8.GetByteCount($content)
+    if ($size -gt 100000) { throw "Story file exceeds the 100 KB agent limit: $relative" }
+    $workspaceBytes += $size
+    if ($workspaceFiles.Count -ge 50 -or $workspaceBytes -gt 500000) {
+      throw 'Story workspace exceeds Snape agent limits (50 files / 500 KB).'
+    }
+    $workspaceFiles += @{ path = $relative; content = $content }
+  }
+
+  Write-Host "Snape is working on $story..."
+  $response = Invoke-SnapeApi 'POST' '/api/snape/agent' @{
+    instruction = $instruction
+    files = $workspaceFiles
+  }
+  if (-not $response.result -or $response.result.summary -isnot [string] -or $response.result.edits -isnot [array]) {
+    throw 'Lore Weaver returned an invalid Snape agent response.'
+  }
+  $edits = @($response.result.edits)
+  if ($edits.Count -gt 50) { throw 'Agent edits exceed Snape workspace limits.' }
+  $seen = @{}
+  $total = 0
+  $prepared = @()
+  foreach ($edit in $edits) {
+    $relative = [string]$edit.path
+    $pathParts = $relative -split '/'
+    if (-not $relative -or $relative -ne $relative.Trim() -or $relative.StartsWith('/') -or $relative.Contains('\') -or
+      $relative -match '[<>:"|?*\x00-\x1f]' -or $relative -notmatch '\.(md|txt)$' -or
+      ($pathParts -contains '..') -or ($pathParts -contains '.') -or ($pathParts -contains '') -or
+      ($pathParts | Where-Object { $_ -match '[. ]$' -or $_ -match '^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$' }) -or $seen.ContainsKey($relative) -or
+      $edit.content -isnot [string]) {
+      throw "Lore Weaver returned an unsafe workspace path: $relative"
+    }
+    $seen[$relative] = $true
+    $content = [string]$edit.content
+    $size = [Text.Encoding]::UTF8.GetByteCount($content)
+    $total += $size
+    if ($size -gt 100000 -or $total -gt 500000) { throw 'Agent edits exceed Snape workspace limits.' }
+    $lineNumber = 0
+    foreach ($line in ($content -split "`n")) {
+      $lineNumber++
+      if ($line -match '[ \t]+$' -or $line -match '^(<<<<<<<|=======|>>>>>>>)') {
+        throw "Agent edit failed local text checks: ${relative}:$lineNumber"
+      }
+    }
+    $target = [IO.Path]::GetFullPath((Join-Path $rootPath ($relative.Replace('/', [IO.Path]::DirectorySeparatorChar))))
+    if (-not $target.StartsWith($rootPath, [StringComparison]::OrdinalIgnoreCase) -or
+      (Test-Path -LiteralPath $target -PathType Leaf -and
+        ((Get-Item -LiteralPath $target -Force).Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+      throw "Refusing to write outside the story workspace: $relative"
+    }
+    $prepared += @{ path = $relative; target = $target; content = $content }
+  }
+  foreach ($edit in $prepared) {
+    $parent = Split-Path -Parent $edit.target
+    New-Item -ItemType Directory -Force -Path $parent | Out-Null
+    $resolvedParent = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $parent).Path).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+    if (-not $resolvedParent.StartsWith($rootPath, [StringComparison]::OrdinalIgnoreCase)) {
+      throw "Refusing to write through a workspace symlink: $($edit.path)"
+    }
+    [IO.File]::WriteAllText($edit.target, $edit.content, [Text.UTF8Encoding]::new($false))
+  }
+
+  Write-Host $response.result.summary.Trim()
+  foreach ($edit in $prepared) { Write-Host "  Updated $($edit.path)" }
+  $ancestor = Get-Item -LiteralPath $rootPath
+  while ($ancestor -and -not (Test-Path -LiteralPath (Join-Path $ancestor.FullName 'stories') -PathType Container)) {
+    $ancestor = $ancestor.Parent
+  }
+  $storyGit = if ($ancestor) { Join-Path (Join-Path (Join-Path $ancestor.FullName '.git') 'stories') $story } else { Join-Path $rootPath '.git' }
+  if (Test-Path -LiteralPath (Join-Path $storyGit 'HEAD')) {
+    & git --git-dir=$storyGit --work-tree=$rootPath diff --check
+    if ($LASTEXITCODE -ne 0) { throw 'Snape edits were written, but git diff --check found issues.' }
+  } else {
+    Write-Host 'Local text checks passed; initialize story Git to enable git diff --check.'
   }
 }
 
@@ -2932,6 +3194,11 @@ if ($cmd -eq 'auth') {
 
 if ($cmd -eq 'community') {
   Invoke-SnapeCommunity @($CliArgs | Select-Object -Skip 1)
+  exit 0
+}
+
+if ($cmd -eq 'agent') {
+  Invoke-SnapeAgent @($CliArgs | Select-Object -Skip 1)
   exit 0
 }
 
@@ -3774,7 +4041,7 @@ if ($cmd -ne 'help' -and $cmd -ne '--help' -and $cmd -ne '-h') {
 }
 
 Write-Host 'Snape CLI (snape.sh) - Lore Weaver Git CLI'
-Write-Host 'Commands: auth login/status/logout | community stories/comments/comment/kudos/reactions | clone <url> | init [slug] | ls | tree <slug> | new story/turn | gen <text|md|html|icon|illustration|turn> | model | hash <spec> | savepoint <slug> <tag> | sync [msg] | <git-command>'
+Write-Host 'Commands: auth login/status/logout | agent [--story slug] "instruction" | community stories/comments/comment/kudos/reactions | clone <url> | init [slug] | ls | tree <slug> | new story/turn | gen <text|md|html|icon|illustration|turn> | model | hash <spec> | savepoint <slug> <tag> | sync [msg] | <git-command>'
 
 # __SNAPE_PS_END__
 __SNAPE_PS_HEREDOC__

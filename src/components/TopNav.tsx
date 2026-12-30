@@ -46,6 +46,7 @@ export const TopNav: React.FC<TopNavProps> = ({
   onCycleThemeMode,
 }) => {
   const { user } = useAuth();
+  const profilePhotoURL = user?.customPhotoURL || user?.photoURL;
 
   const accountTooltip = user
     ? `Account (${accountUsername || user.displayName || 'Signed in'})`
@@ -152,7 +153,15 @@ export const TopNav: React.FC<TopNavProps> = ({
             data-testid="account-icon-btn"
             className="p-2 text-[#4B5563] dark:text-[#CBD5E1] hover:text-[#111827] dark:hover:text-[#F1F5F9] bg-white dark:bg-[#161E2E] hover:bg-neutral-50 dark:hover:bg-[#1F2937] border border-neutral-300 dark:border-[#334155] rounded-lg transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] dark:focus-visible:ring-[#60A5FA] cursor-pointer"
           >
-            {user ? (
+            {profilePhotoURL ? (
+              <img
+                src={profilePhotoURL}
+                alt=""
+                aria-hidden="true"
+                referrerPolicy="no-referrer"
+                className="w-5 h-5 rounded-full object-cover"
+              />
+            ) : user ? (
               <UserIcon className="w-4 h-4 text-[#1D4ED8] dark:text-[#60A5FA]" />
             ) : (
               <LogIn className="w-4 h-4 text-[#1D4ED8] dark:text-[#60A5FA]" />

@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   AtSign,
+  Camera,
   CheckCircle2,
   Loader2,
   LogOut,
@@ -9,6 +10,7 @@ import {
   Settings,
   Shield,
   Sliders,
+  Trash2,
   User as UserIcon,
   X,
 } from 'lucide-react';
@@ -16,6 +18,8 @@ import { useAuth } from '../contexts/AuthContext';
 import { useAvailableModels } from '../hooks/useAvailableModels';
 import { useModalScrollLock } from '../hooks/useModalScrollLock';
 import { ModelConfig } from '../types/story';
+import { apiRequest } from '../utils/api';
+import { processUploadedIllustration } from '../utils/imageUpload';
 import { AuthCredentialsForm } from './AuthCredentialsForm';
 import { AdminConsolePanel } from './AdminConsolePanel';
 import { AiSkillsPanel } from './AiSkillsPanel';
@@ -58,12 +62,16 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   const [selectedAllowed, setSelectedAllowed] = useState<string[]>([]);
   const [restrictModels, setRestrictModels] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
+  const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+  const [profilePhotoError, setProfilePhotoError] = useState<string | null>(null);
+  const avatarFileRef = useRef<HTMLInputElement>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
     setAvatarFailed(false);
+    setProfilePhotoError(null);
     setSavedNotice(null);
     setDraftUsername(username);
     const list = userSettings?.allowedModels ?? [];
@@ -87,6 +95,54 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
         ? prev.filter((id) => id !== modelId)
         : [...prev, modelId],
     );
+  };
+
+  const handleUploadAvatar = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file || !user) return;
+    setIsUploadingAvatar(true);
+    setProfilePhotoError(null);
+    setSavedNotice(null);
+    try {
+      const processed = await processUploadedIllustration(file);
+      const data = await apiRequest<{
+        media: { url: string } | null;
+      }>('POST', '/api/media', {
+        dataUrl: processed.dataUrl,
+        filename: file.name,
+        kind: 'upload',
+      });
+      if (!data.media?.url) {
+        throw new Error('The uploaded profile picture could not be saved.');
+      }
+      await updateUserSettings({ customPhotoURL: data.media.url });
+      setAvatarFailed(false);
+      setSavedNotice('Profile picture updated.');
+      window.setTimeout(() => setSavedNotice(null), 2600);
+    } catch (err) {
+      setProfilePhotoError(
+        err instanceof Error ? err.message : 'Unable to upload profile picture.',
+      );
+    } finally {
+      setIsUploadingAvatar(false);
+      input.value = '';
+    }
+  };
+
+  const handleRemoveAvatar = async () => {
+    setProfilePhotoError(null);
+    setSavedNotice(null);
+    try {
+      await updateUserSettings({ customPhotoURL: '' });
+      setAvatarFailed(false);
+      setSavedNotice('Custom profile picture removed.');
+      window.setTimeout(() => setSavedNotice(null), 2600);
+    } catch (err) {
+      setProfilePhotoError(
+        err instanceof Error ? err.message : 'Unable to remove profile picture.',
+      );
+    }
   };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -194,6 +250,71 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
 
           {/* Custom Freely Chooseable Account Username */}
           <form id="account-profile-form" onSubmit={handleSaveProfile} className="space-y-2">
+            {user && (
+              <section className="flex flex-wrap items-center gap-4 pb-4 border-b border-neutral-100 dark:border-[#1E293B]">
+                {(() => {
+                  const photoURL =
+                    userSettings?.customPhotoURL ||
+                    user.customPhotoURL ||
+                    user.photoURL;
+                  return photoURL && !avatarFailed ? (
+                    <img
+                      src={photoURL}
+                      alt="Profile picture preview"
+                      referrerPolicy="no-referrer"
+                      onError={() => setAvatarFailed(true)}
+                      className="w-16 h-16 rounded-full object-cover border border-neutral-200 dark:border-[#263042] shrink-0"
+                    />
+                  ) : (
+                    <div className="w-16 h-16 rounded-full bg-[#EFF6FF] dark:bg-[#172554]/55 border border-[#BFDBFE] dark:border-[#1E40AF]/70 flex items-center justify-center text-[#1D4ED8] dark:text-[#60A5FA] shrink-0">
+                      <UserIcon className="w-7 h-7" />
+                    </div>
+                  );
+                })()}
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={avatarFileRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    onChange={(event) => void handleUploadAvatar(event)}
+                    className="sr-only"
+                    aria-label="Choose profile picture"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => avatarFileRef.current?.click()}
+                    disabled={isUploadingAvatar}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#1D4ED8] dark:text-[#93C5FD] bg-white dark:bg-[#111827] border border-neutral-300 dark:border-[#334155] rounded-lg hover:bg-neutral-50 dark:hover:bg-[#1E293B] disabled:opacity-60 cursor-pointer"
+                  >
+                    {isUploadingAvatar ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Camera className="w-3.5 h-3.5" />
+                    )}
+                    {isUploadingAvatar ? 'Uploading...' : 'Change picture'}
+                  </button>
+                  {userSettings?.customPhotoURL && (
+                    <button
+                      type="button"
+                      onClick={() => void handleRemoveAvatar()}
+                      disabled={isUploadingAvatar}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#991B1B] dark:text-[#FCA5A5] border border-[#FECACA] dark:border-[#7F1D1D] rounded-lg hover:bg-[#FEF2F2] dark:hover:bg-[#450A0A]/45 disabled:opacity-60 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Remove custom picture
+                    </button>
+                  )}
+                  <p className="w-full text-xs text-[#6B7280] dark:text-[#94A3B8]">
+                    PNG, JPEG, WebP, or GIF. Images are resized before upload.
+                  </p>
+                </div>
+                {profilePhotoError && (
+                  <p role="alert" className="w-full text-xs text-[#991B1B] dark:text-[#FCA5A5]">
+                    {profilePhotoError}
+                  </p>
+                )}
+              </section>
+            )}
             <label
               htmlFor="account-username-input"
               className="flex items-center gap-1.5 text-sm font-semibold text-[#111827] dark:text-[#F1F5F9]"
@@ -239,9 +360,9 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
             <>
               <div className="border border-neutral-200 dark:border-[#263042] rounded-xl p-4 bg-neutral-50 dark:bg-[#161E2E] flex flex-wrap items-center justify-between gap-4">
                 <div className="flex items-center gap-3 min-w-0">
-                  {user.photoURL && !avatarFailed ? (
+                  {(user.customPhotoURL || user.photoURL) && !avatarFailed ? (
                     <img
-                      src={user.photoURL}
+                      src={user.customPhotoURL || user.photoURL}
                       alt={user.displayName || 'Account avatar'}
                       referrerPolicy="no-referrer"
                       onError={() => setAvatarFailed(true)}

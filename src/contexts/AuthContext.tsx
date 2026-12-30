@@ -41,6 +41,7 @@ export interface AuthUser {
   displayName: string;
   username?: string;
   photoURL?: string;
+  customPhotoURL?: string;
   role?: UserRole;
 }
 
@@ -50,6 +51,7 @@ export interface UserSettings {
   username?: string;
   email: string;
   photoURL?: string;
+  customPhotoURL?: string;
   role?: UserRole;
   preferredModel: string;
   thinkingLevel: ModelThinkingLevel;
@@ -62,6 +64,7 @@ export interface UserSettings {
 export interface UserSettingsPatch {
   username?: string;
   preferredModel?: string;
+  customPhotoURL?: string;
   thinkingLevel?: ModelThinkingLevel;
   preferredVoice?: TtsVoiceName;
   autoPlayNarration?: boolean;
@@ -410,6 +413,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 ...prev,
                 username: data.settings.username,
                 displayName: data.settings.displayName || prev.displayName,
+                customPhotoURL: data.settings.customPhotoURL,
               }
             : prev,
         );

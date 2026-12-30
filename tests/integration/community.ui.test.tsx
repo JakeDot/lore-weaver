@@ -2,10 +2,20 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
+const authState = vi.hoisted(() => ({
+  user: null as {
+    uid: string;
+    email: string;
+    displayName: string;
+    photoURL?: string;
+    customPhotoURL?: string;
+  } | null,
+}));
+
 vi.mock('../../src/contexts/AuthContext', () => ({
   useAuth: () => ({
     databaseConfigured: false,
-    user: null,
+    user: authState.user,
     authReady: true,
     isSigningIn: false,
     authError: null,
@@ -105,6 +115,31 @@ describe('Landing Page Story Index, Collections, Subscriptions, Anonymous Kudos 
     expect(accountBtn).toBeInTheDocument();
     expect(accountBtn.textContent?.trim()).toBe('');
     expect(accountBtn).toHaveAttribute('aria-label', 'Account (ArchivistPen)');
+  });
+
+  it('shows the selected profile picture in the TopNav account button', () => {
+    authState.user = {
+      uid: 'user-1',
+      email: 'reader@example.com',
+      displayName: 'Reader',
+      photoURL: 'https://example.com/google.png',
+      customPhotoURL: '/api/media/0123456789abcdef01234567',
+    };
+    render(
+      <TopNav
+        activeTab="discover"
+        onSelectTab={() => {}}
+        onOpenNewStory={() => {}}
+        onOpenStudioSettings={() => {}}
+        onOpenAccountSettings={() => {}}
+      />,
+    );
+
+    expect(screen.getByTestId('account-icon-btn').querySelector('img')).toHaveAttribute(
+      'src',
+      '/api/media/0123456789abcdef01234567',
+    );
+    authState.user = null;
   });
 
   it('excludes private stories, supports AO3 tag filtering, collections & subscriptions in LandingPage', () => {

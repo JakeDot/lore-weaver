@@ -34,6 +34,7 @@ import {
   type StoryReactionSummary,
 } from '../../src/utils/reactions';
 import { createPlaygroundStory, PLAYGROUND_STORY_ID } from '../../src/utils/playground';
+import type { SnapeAgentInput } from '../../server/storyAgent';
 
 function createMemoryDataStore(): DataStore & {
   seedAdmin: (email: string, password: string) => Promise<{ uid: string; email: string }>;
@@ -820,6 +821,7 @@ describe('server MongoDB API routes, password hashing, and RBAC', () => {
   let adminEmail = 'admin-test@folio-and-canon.local';
   let adminPassword = '';
   let lastSkillAwareConfig: { managedSkillInstructions?: string } | undefined;
+  let lastSnapeAgentInput: SnapeAgentInput | undefined;
 
   beforeAll(async () => {
     adminPassword = crypto.randomBytes(16).toString('base64url');
@@ -843,6 +845,10 @@ describe('server MongoDB API routes, password hashing, and RBAC', () => {
         };
       },
       handlers: {
+        runSnapeAgent: async (input) => {
+          lastSnapeAgentInput = input;
+          return { summary: 'Updated story notes.', edits: [{ path: 'STORY.md', content: '# Updated' }] };
+        },
         deduceUniverseAndCast: async (input, modelConfig) => {
           lastSkillAwareConfig = modelConfig;
           return {
@@ -896,6 +902,78 @@ describe('server MongoDB API routes, password hashing, and RBAC', () => {
 
     const adminUnauth = await fetch(`${baseUrl}/api/admin/stories`);
     expect(adminUnauth.status).toBe(401);
+  });
+
+  it('authenticates and validates Snape workspace-agent requests', async () => {
+    const unauthenticated = await fetch(`${baseUrl}/api/snape/agent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ instruction: 'Edit story', files: [] }),
+    });
+    expect(unauthenticated.status).toBe(401);
+
+    const loginResponse = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: adminEmail, password: adminPassword }),
+    });
+    const { token } = (await loginResponse.json()) as { token: string };
+    const headers = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    };
+    const invalidPath = await fetch(`${baseUrl}/api/snape/agent`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        instruction: 'Edit story',
+        files: [{ path: '../outside.md', content: 'nope' }],
+      }),
+    });
+    expect(invalidPath.status).toBe(400);
+
+    const oversizedFile = await fetch(`${baseUrl}/api/snape/agent`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        instruction: 'Edit story',
+        files: [{ path: 'large.md', content: 'x'.repeat(100_001) }],
+      }),
+    });
+    expect(oversizedFile.status).toBe(400);
+
+    const tooManyFiles = await fetch(`${baseUrl}/api/snape/agent`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        instruction: 'Edit story',
+        files: Array.from({ length: 51 }, (_, index) => ({
+          path: `file-${index}.md`,
+          content: '',
+        })),
+      }),
+    });
+    expect(tooManyFiles.status).toBe(400);
+
+    const accepted = await fetch(`${baseUrl}/api/snape/agent`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        instruction: 'Improve the story notes.',
+        files: [{ path: 'STORY.md', content: '# Original' }],
+      }),
+    });
+    expect(accepted.status).toBe(200);
+    expect(await accepted.json()).toMatchObject({
+      result: {
+        summary: 'Updated story notes.',
+        edits: [{ path: 'STORY.md', content: '# Updated' }],
+      },
+    });
+    expect(lastSnapeAgentInput).toEqual({
+      instruction: 'Improve the story notes.',
+      files: [{ path: 'STORY.md', content: '# Original' }],
+    });
   });
 
   it('publishes the shared Playground and accepts guest and signed-in turns', async () => {
@@ -1312,6 +1390,28 @@ describe('server MongoDB API routes, password hashing, and RBAC', () => {
     expect(selfPromote.status).toBe(200);
     const selfPromoteData = (await selfPromote.json()) as { settings: { role: string } };
     expect(selfPromoteData.settings.role).toBe('user');
+
+    const invalidProfilePicture = await fetch(`${baseUrl}/api/auth/settings`, {
+      method: 'PATCH',
+      headers: authA,
+      body: JSON.stringify({ customPhotoURL: 'https://example.com/avatar.png' }),
+    });
+    expect(invalidProfilePicture.status).toBe(400);
+
+    const profilePicture = await fetch(`${baseUrl}/api/auth/settings`, {
+      method: 'PATCH',
+      headers: authA,
+      body: JSON.stringify({
+        customPhotoURL: '/api/media/0123456789abcdef01234567',
+      }),
+    });
+    expect(profilePicture.status).toBe(200);
+    const profilePictureData = (await profilePicture.json()) as {
+      settings: { customPhotoURL?: string };
+    };
+    expect(profilePictureData.settings.customPhotoURL).toBe(
+      '/api/media/0123456789abcdef01234567',
+    );
 
     expect((await fetch(`${baseUrl}/api/admin/users`, { headers: authA })).status).toBe(403);
     expect((await fetch(`${baseUrl}/api/admin/stories`, { headers: authA })).status).toBe(403);

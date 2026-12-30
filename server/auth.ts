@@ -8,6 +8,7 @@ export interface VerifiedUser {
   displayName: string;
   username?: string;
   photoURL?: string;
+  customPhotoURL?: string;
   role: UserRole;
   emailVerified: boolean;
 }

@@ -34,6 +34,8 @@ export const MAX_TTS_TEXT_CHARS = 20_000;
 export const MAX_AUDIO_BASE64_CHARS = 14_000_000;
 export const MAX_FILE_BASE64_CHARS = 14_500_000;
 export const MAX_IMPORT_URL_CHARS = 2048;
+export const MAX_SNAPE_AGENT_FILE_BYTES = 100_000;
+export const MAX_SNAPE_AGENT_WORKSPACE_BYTES = 500_000;
 
 function isPlainObject(val: unknown): val is Record<string, unknown> {
   return typeof val === 'object' && val !== null && !Array.isArray(val);
@@ -102,6 +104,57 @@ export function validateModelConfigInput(
     out.thinkingLevel = raw.thinkingLevel as ModelConfig['thinkingLevel'];
   }
   return { ok: true, value: out };
+}
+
+export function validateSnapeAgentBody(
+  raw: unknown,
+): ValidationResult<{ instruction: string; files: Array<{ path: string; content: string }> }> {
+  if (!isPlainObject(raw)) {
+    return { ok: false, error: 'Request body must be an object.' };
+  }
+  const instruction = readRequiredBoundedString(raw.instruction, 'instruction', 4000);
+  if (!instruction.ok) return instruction;
+  if (!Array.isArray(raw.files) || raw.files.length > 50) {
+    return { ok: false, error: 'Workspace must contain no more than 50 text files.' };
+  }
+  const files: Array<{ path: string; content: string }> = [];
+  let workspaceBytes = 0;
+  const seenPaths = new Set<string>();
+  for (const entry of raw.files) {
+    if (!isPlainObject(entry) || typeof entry.path !== 'string' || typeof entry.content !== 'string') {
+      return { ok: false, error: 'Each workspace file must contain a path and text content.' };
+    }
+    const path = entry.path.trim();
+    if (
+      !path ||
+      path !== path.trim() ||
+      path.startsWith('/') ||
+      path.includes('\\') ||
+      /[<>:"|?*\u0000-\u001f]/.test(path) ||
+      path.split('/').some((part) =>
+        !part ||
+        part === '.' ||
+        part === '..' ||
+        /[. ]$/.test(part) ||
+        /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$/i.test(part)
+      ) ||
+      !/\.(?:md|txt)$/i.test(path) ||
+      seenPaths.has(path)
+    ) {
+      return { ok: false, error: 'Workspace paths must be unique relative Markdown or text files.' };
+    }
+    const fileBytes = Buffer.byteLength(entry.content, 'utf8');
+    if (fileBytes > MAX_SNAPE_AGENT_FILE_BYTES) {
+      return { ok: false, error: 'Each Snape workspace file must be at most 100 KB.' };
+    }
+    workspaceBytes += fileBytes;
+    if (workspaceBytes > MAX_SNAPE_AGENT_WORKSPACE_BYTES) {
+      return { ok: false, error: 'The Snape workspace exceeds the 500 KB context limit.' };
+    }
+    seenPaths.add(path);
+    files.push({ path, content: entry.content });
+  }
+  return { ok: true, value: { instruction: instruction.value, files } };
 }
 
 export function validateStorySnapshotInput(

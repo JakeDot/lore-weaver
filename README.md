@@ -68,8 +68,8 @@ Centralized Studio Settings behind the gear icon for narrative Gemini model sele
   - Default entry view showcases indexed public, Open, and Universe stories while strictly excluding any manuscript with `isPrivate: true` in the UI and server-side public story APIs.
 - **3-Way Display Toggle & Hovering Overlay Menu (`StoryFloatingBar`)**:
   - Switch seamlessly between **Current Scene**, **Chapters**, and **Full Story** in both the Reader and Studio Workspace, supported by a collapsible translucent floating action bar.
-- **Freely Chooseable Account Username & Icon-Only Account Button**:
-  - Customize a public pen name / reader handle whether browsing locally or signed in, accessed via a clean icon-only button in `TopNav`.
+- **Account Profile & Profile Pictures**:
+  - Customize a public pen name and upload a profile picture, with Google account photos as the default. Pictures are resized and stored in Lore Weaver media; the account button and profile use the selected picture.
 - **AO3-Style Tagging Taxonomy (`ao3Tags.ts`, `StoryTagsModal`)**:
   - Full structured metadata supporting `Rating`, `Archive Warnings`, `Categories`, `Fandoms`, `Relationships` (`/` romantic and `&` platonic conventions), `Characters` (with one-click cast sync), and `Additional Tags`.
 - **Hierarchical Comments & Anonymous Kudos (`CommentsSection`, `commentsTree.ts`, `communityStore.ts`)**:
@@ -78,6 +78,8 @@ Centralized Studio Settings behind the gear icon for narrative Gemini model sele
 - **Snape CLI Community Access**:
   - Browser device-code sign-in supports Google and email/password accounts without exposing account passwords to the terminal.
   - Discover public stories, post Playground turns as guests or signed-in users, fetch comments, and read or post target-scoped comments, kudos, and reactions. Snape preflights turn targets and refuses other public stories. Community targets include stories, chapters, and turns (API `scene`); guest turns can use an optional password-backed tripcode.
+- **Snape Workspace Agent**:
+  - `snape agent [--story <slug>] "<instruction>"` uses Gemini 3.1 Flash Lite to inspect, edit, and check Markdown/text files in a local story workspace. It requires a signed-in CLI session, applies only validated workspace edits, and never commits, syncs, or publishes.
 - **Open Community Playground**:
   - A built-in shared story lets guests and signed-in readers append attributed turns. Posts are public, limited to 5,000 characters, and protected by the server's request rate limits.
 - **Open Stories**:

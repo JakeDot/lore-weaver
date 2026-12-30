@@ -15,6 +15,7 @@ describe.skipIf(process.platform === 'win32')('Snape CLI Lore Weaver API command
   let server: http.Server;
   let baseUrl = '';
   let configDir = '';
+  let workspace = '';
   const requests: Array<{ method: string; path: string; body: Record<string, unknown> | null; authorization?: string }> = [];
 
   beforeAll(async () => {
@@ -51,6 +52,16 @@ describe.skipIf(process.platform === 'win32')('Snape CLI Lore Weaver API command
           return send(200, { user: { uid: 'user-test', email: 'reader@example.com' } });
         }
         if (requestPath === '/api/auth/logout') return send(200, { ok: true });
+        if (requestPath === '/api/snape/agent' && req.method === 'POST') {
+          return send(200, {
+            result: {
+              summary: 'Added a continuity note.',
+              edits: body?.instruction === 'unsafe edit'
+                ? [{ path: '../escaped.txt', content: 'must not write' }]
+                : [{ path: 'notes/continuity.txt', content: 'Keep the silver key.' }],
+            },
+          });
+        }
         if (requestPath === '/api/public-stories') {
           return send(200, { stories: [{ id: 'public-story', title: 'Test story', authorName: 'Writer' }] });
         }
@@ -94,6 +105,7 @@ describe.skipIf(process.platform === 'win32')('Snape CLI Lore Weaver API command
   afterAll(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     if (configDir) fs.rmSync(configDir, { recursive: true, force: true });
+    if (workspace) fs.rmSync(workspace, { recursive: true, force: true });
   });
 
   it('signs in, fetches community data, and posts scoped interactions', async () => {
@@ -142,6 +154,55 @@ describe.skipIf(process.platform === 'win32')('Snape CLI Lore Weaver API command
       targetId: 'turn-1',
     });
     expect(requests.at(-1)?.authorization).toBe('Bearer cli-session-token');
+
+    workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'snape-agent-story-'));
+    const storyDir = path.join(workspace, 'stories', 'agent-test');
+    fs.mkdirSync(path.join(storyDir, 'assets'), { recursive: true });
+    fs.writeFileSync(path.join(storyDir, 'STORY.md'), '# Test story\n');
+    fs.writeFileSync(path.join(storyDir, 'assets', 'cover.png'), 'not text');
+    const agentOutput = await execFileAsync(
+      'bash',
+      [path.join(repoRoot, 'scripts/snape.sh'), 'agent', '--story', 'agent-test', 'Add a continuity note'],
+      {
+        cwd: workspace,
+        timeout: 30_000,
+        env: {
+          ...process.env,
+          SNAPE_CONFIG_DIR: configDir,
+          SNAPE_SERVER_URL: baseUrl,
+        },
+      },
+    );
+    expect(agentOutput.stdout).toContain('Added a continuity note.');
+    expect(fs.readFileSync(path.join(storyDir, 'notes', 'continuity.txt'), 'utf8')).toBe(
+      'Keep the silver key.',
+    );
+    expect(requests.at(-1)).toMatchObject({
+      method: 'POST',
+      path: '/api/snape/agent',
+      authorization: 'Bearer cli-session-token',
+      body: {
+        instruction: 'Add a continuity note',
+        files: [{ path: 'STORY.md', content: '# Test story\n' }],
+      },
+    });
+
+    await expect(
+      execFileAsync(
+        'bash',
+        [path.join(repoRoot, 'scripts/snape.sh'), 'agent', '--story', 'agent-test', 'unsafe edit'],
+        {
+          cwd: workspace,
+          timeout: 30_000,
+          env: {
+            ...process.env,
+            SNAPE_CONFIG_DIR: configDir,
+            SNAPE_SERVER_URL: baseUrl,
+          },
+        },
+      ),
+    ).rejects.toMatchObject({ code: 1 });
+    expect(fs.existsSync(path.join(workspace, 'escaped.txt'))).toBe(false);
 
     expect(
       await run(
