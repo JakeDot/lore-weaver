@@ -121,6 +121,10 @@ interface AuthContextValue {
   revokeCollaboration: (collabId: string) => Promise<void>;
   listPublicStories: () => Promise<PublicStoryWork[]>;
   fetchPublicStory: (publicId: string) => Promise<PublicStoryWork | null>;
+  addPlaygroundTurn: (
+    publicId: string,
+    payload: { sceneTitle: string; body: string },
+  ) => Promise<PublicStoryWork>;
   syncPublicStoryListing: (story: StoryProject) => Promise<PublicStoryWork | null>;
   deletePublicStory: (publicId: string) => Promise<void>;
   updatePublicStorySettings: (
@@ -811,6 +815,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [databaseConfigured],
   );
 
+  const addPlaygroundTurn = useCallback(
+    async (
+      publicId: string,
+      payload: { sceneTitle: string; body: string },
+    ): Promise<PublicStoryWork> => {
+      if (!databaseConfigured) {
+        throw new Error('The Playground requires a configured Lore Weaver server.');
+      }
+      const data = await apiRequest<{ story: PublicStoryWork }>(
+        'POST',
+        `/api/public-stories/${encodeURIComponent(publicId)}/turns`,
+        payload,
+      );
+      return data.story;
+    },
+    [databaseConfigured],
+  );
+
   const syncPublicStoryListing = useCallback(
     async (story: StoryProject): Promise<PublicStoryWork | null> => {
       if (!databaseConfigured || !user) return null;
@@ -1283,6 +1305,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         revokeCollaboration,
         listPublicStories,
         fetchPublicStory,
+        addPlaygroundTurn,
         syncPublicStoryListing,
         deletePublicStory,
         updatePublicStorySettings,

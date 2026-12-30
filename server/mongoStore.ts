@@ -1,5 +1,6 @@
+import crypto from 'crypto';
 import type { Readable } from 'stream';
-import { Collection, Db, GridFSBucket, MongoClient, ObjectId } from 'mongodb';
+import { Collection, Db, Filter, GridFSBucket, MongoClient, ObjectId } from 'mongodb';
 import {
   computeMediaSha256,
   isAllowedImageMime,
@@ -22,11 +23,13 @@ import type {
   StoryProject,
   StoryRole,
   StorySubscription,
+  StoryTurn,
   TtsVoiceName,
   UserCollection,
   UserRole,
 } from '../src/types/story.ts';
 import { isValidReactionKey } from '../src/utils/reactions.ts';
+import { createPlaygroundStory, PLAYGROUND_STORY_ID } from '../src/utils/playground.ts';
 import type {
   StoryReactionKey,
   StoryReactionSummary,
@@ -96,6 +99,22 @@ export interface StoredMediaMeta {
 export interface MediaDownloadResult {
   meta: StoredMediaMeta;
   stream: Readable;
+}
+
+export interface CliDeviceAuthorization {
+  deviceCode: string;
+  userCode: string;
+  expiresAtMs: number;
+}
+
+export interface CliDevicePollResult {
+  status: 'pending' | 'authorized' | 'expired';
+  token?: string;
+}
+
+export interface KudosSummary {
+  kudosCount: number;
+  hasGiven: boolean;
 }
 
 export interface UploadMediaInput {
@@ -192,23 +211,49 @@ interface PublicStoryDoc extends PublicStoryWork {
   updatedAt: Date;
 }
 
+interface PlaygroundTurnDoc {
+  _id: string;
+  storyId: string;
+  turnNumber: number;
+  turn: StoryTurn;
+  authorUid?: string;
+  createdAtMs: number;
+}
+
+interface PlaygroundCounterDoc {
+  _id: string;
+  nextTurnNumber: number;
+}
+
 interface KudoDoc {
-  _id: string; // `${publicId}:${kudoId}`
+  _id: string; // Story kudos retain `${publicId}:${kudoId}` for legacy compatibility.
   storyId: string;
   kudoId: string;
+  targetType?: CommentTargetType;
+  targetId?: string;
   ownerUid?: string;
   isAnonymous: boolean;
   createdAt: Date;
 }
 
 interface ReactionDoc {
-  _id: string; // `${publicId}:${reactionKey}:${actorId}`
+  _id: string; // Story reactions retain `${publicId}:${reactionKey}:${actorId}`.
   storyId: string;
   reactionKey: StoryReactionKey;
   actorId: string;
+  targetType?: CommentTargetType;
+  targetId?: string;
   ownerUid?: string;
   isAnonymous: boolean;
   createdAt: Date;
+}
+
+interface CliDeviceAuthorizationDoc {
+  _id: string;
+  userCodeHash: string;
+  uid?: string;
+  createdAt: Date;
+  expiresAt: Date;
 }
 
 interface CommentDoc extends StoryComment {
@@ -232,6 +277,45 @@ interface SubscriptionDoc extends StorySubscription {
 
 function normalizeRole(role: unknown): UserRole {
   return role === 'admin' ? 'admin' : 'user';
+}
+
+const CLI_DEVICE_TTL_MS = 10 * 60 * 1000;
+const CLI_USER_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function generateCliUserCode(): string {
+  const bytes = crypto.randomBytes(8);
+  let code = '';
+  for (const byte of bytes) {
+    code += CLI_USER_CODE_ALPHABET[byte & 31];
+  }
+  return `${code.slice(0, 4)}-${code.slice(4)}`;
+}
+
+function normalizeCommunityTarget(
+  publicId: string,
+  targetType?: CommentTargetType,
+  targetId?: string,
+): { targetType: CommentTargetType; targetId: string } | null {
+  if (!targetType && !targetId) return { targetType: 'story', targetId: publicId };
+  if (!targetType) return null;
+  if (targetType === 'story') {
+    return !targetId || targetId === publicId
+      ? { targetType, targetId: publicId }
+      : null;
+  }
+  return targetId && VALID_ID_RE.test(targetId) ? { targetType, targetId } : null;
+}
+
+function publicTargetExists(
+  story: PublicStoryWork,
+  targetType: CommentTargetType,
+  targetId: string,
+): boolean {
+  if (targetType === 'story') return targetId === story.id;
+  if (targetType === 'chapter') {
+    return story.chapters.some((chapter) => chapter.id === targetId);
+  }
+  return story.turns.some((turn) => turn.id === targetId);
 }
 
 function toPublicUser(doc: UserDoc): VerifiedUser {
@@ -394,6 +478,9 @@ export interface DataStore {
   signInWithGoogle: (
     identity: GoogleIdentity,
   ) => Promise<{ token: string; user: VerifiedUser; settings: StoredUserSettings }>;
+  createCliDeviceAuthorization: () => Promise<CliDeviceAuthorization>;
+  authorizeCliDevice: (userCode: string, user: VerifiedUser) => Promise<boolean>;
+  pollCliDeviceAuthorization: (deviceCode: string) => Promise<CliDevicePollResult>;
   logoutToken: (token: string) => Promise<void>;
   verifySessionToken: (token: string) => Promise<VerifiedUser>;
   getUserWithSettings: (
@@ -454,6 +541,11 @@ export interface DataStore {
 
   listPublicStories: () => Promise<PublicStoryWork[]>;
   getPublicStory: (publicId: string) => Promise<PublicStoryWork | null>;
+  addPlaygroundTurn: (
+    publicId: string,
+    user: VerifiedUser | null,
+    payload: { sceneTitle: string; body: string },
+  ) => Promise<PublicStoryWork | null>;
   syncPublicStory: (
     user: VerifiedUser,
     publicId: string,
@@ -501,6 +593,8 @@ export interface DataStore {
   listStoryComments: (
     publicId: string,
     viewer?: VerifiedUser | null,
+    targetType?: CommentTargetType,
+    targetId?: string,
   ) => Promise<StoryComment[]>;
   addStoryComment: (
     user: VerifiedUser,
@@ -526,21 +620,32 @@ export interface DataStore {
     commentId: string,
   ) => Promise<boolean>;
 
-  hasGivenKudo: (publicId: string, kudoId: string) => Promise<boolean>;
+  getKudosSummary: (
+    publicId: string,
+    kudoId: string | null,
+    targetType?: CommentTargetType,
+    targetId?: string,
+  ) => Promise<KudosSummary | null>;
   giveKudo: (
     publicId: string,
     kudoId: string,
     ownerUid: string | null,
+    targetType?: CommentTargetType,
+    targetId?: string,
   ) => Promise<number | null>;
   getStoryReactions: (
     publicId: string,
     actorId: string | null,
+    targetType?: CommentTargetType,
+    targetId?: string,
   ) => Promise<StoryReactionSummary | null>;
   toggleStoryReaction: (
     publicId: string,
     reactionKey: StoryReactionKey,
     actorId: string,
     ownerUid: string | null,
+    targetType?: CommentTargetType,
+    targetId?: string,
   ) => Promise<StoryReactionSummary | null>;
 
   listCollections: (uid: string) => Promise<UserCollection[]>;
@@ -632,6 +737,14 @@ export class MongoDataStore implements DataStore {
         await Promise.all([
           db.collection<UserDoc>('users').createIndex({ email: 1 }, { unique: true }),
           db.collection<UserDoc>('users').createIndex({ googleSub: 1 }, { unique: true, sparse: true }),
+          db.collection<CliDeviceAuthorizationDoc>('cliDeviceAuthorizations').createIndex(
+            { userCodeHash: 1 },
+            { unique: true },
+          ),
+          db.collection<CliDeviceAuthorizationDoc>('cliDeviceAuthorizations').createIndex(
+            { expiresAt: 1 },
+            { expireAfterSeconds: 0 },
+          ),
           db
             .collection<SessionDoc>('sessions')
             .createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
@@ -648,10 +761,20 @@ export class MongoDataStore implements DataStore {
             .collection<PublicStoryDoc>('publicStories')
             .createIndex({ updatedAtMs: -1 }),
           db
+            .collection<PlaygroundTurnDoc>('playgroundTurns')
+            .createIndex({ storyId: 1, turnNumber: 1 }, { unique: true }),
+          db
             .collection<CommentDoc>('publicStoryComments')
             .createIndex({ storyId: 1, createdAtMs: 1 }),
-          db.collection<KudoDoc>('publicStoryKudos').createIndex({ storyId: 1 }),
-          db.collection<ReactionDoc>('publicStoryReactions').createIndex({ storyId: 1 }),
+          db
+            .collection<CommentDoc>('publicStoryComments')
+            .createIndex({ storyId: 1, targetType: 1, targetId: 1, createdAtMs: 1 }),
+          db
+            .collection<KudoDoc>('publicStoryKudos')
+            .createIndex({ storyId: 1, targetType: 1, targetId: 1 }),
+          db
+            .collection<ReactionDoc>('publicStoryReactions')
+            .createIndex({ storyId: 1, targetType: 1, targetId: 1 }),
           db
             .collection<CollectionDoc>('collections')
             .createIndex({ ownerUid: 1, updatedAtMs: -1 }),
@@ -876,6 +999,72 @@ export class MongoDataStore implements DataStore {
     });
 
     return { token, user: toPublicUser(user), settings: toPublicSettings(user) };
+  }
+
+  async createCliDeviceAuthorization(): Promise<CliDeviceAuthorization> {
+    const db = await this.ensureDb();
+    const devices = this.col<CliDeviceAuthorizationDoc>(db, 'cliDeviceAuthorizations');
+    const deviceCode = generateSessionToken();
+    const expiresAt = new Date(Date.now() + CLI_DEVICE_TTL_MS);
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const userCode = generateCliUserCode();
+      try {
+        await devices.insertOne({
+          _id: hashSessionToken(deviceCode),
+          userCodeHash: hashSessionToken(userCode.replace('-', '')),
+          createdAt: new Date(),
+          expiresAt,
+        });
+        return { deviceCode, userCode, expiresAtMs: expiresAt.getTime() };
+      } catch (err) {
+        if ((err as { code?: number })?.code !== 11000 || attempt === 2) throw err;
+      }
+    }
+    throw new Error('Unable to create CLI authorization code.');
+  }
+
+  async authorizeCliDevice(userCode: string, user: VerifiedUser): Promise<boolean> {
+    const normalizedCode = userCode.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!/^[A-Z2-9]{8}$/.test(normalizedCode)) return false;
+    const db = await this.ensureDb();
+    const result = await this.col<CliDeviceAuthorizationDoc>(db, 'cliDeviceAuthorizations').updateOne(
+      {
+        userCodeHash: { $eq: hashSessionToken(normalizedCode) },
+        uid: { $exists: false },
+        expiresAt: { $gt: new Date() },
+      },
+      { $set: { uid: user.uid } },
+    );
+    return result.modifiedCount === 1;
+  }
+
+  async pollCliDeviceAuthorization(deviceCode: string): Promise<CliDevicePollResult> {
+    if (!deviceCode || deviceCode.length > 128) return { status: 'expired' };
+    const db = await this.ensureDb();
+    const devices = this.col<CliDeviceAuthorizationDoc>(db, 'cliDeviceAuthorizations');
+    const deviceId = hashSessionToken(deviceCode);
+    const device = await devices.findOne({ _id: { $eq: deviceId } });
+    if (!device || device.expiresAt.getTime() <= Date.now()) {
+      if (device) await devices.deleteOne({ _id: { $eq: deviceId } });
+      return { status: 'expired' };
+    }
+    if (!device.uid) return { status: 'pending' };
+
+    const claimed = await devices.findOneAndDelete({
+      _id: { $eq: deviceId },
+      uid: { $eq: device.uid },
+      expiresAt: { $gt: new Date() },
+    });
+    if (!claimed) return { status: 'expired' };
+
+    const token = generateSessionToken();
+    await this.col<SessionDoc>(db, 'sessions').insertOne({
+      _id: hashSessionToken(token),
+      uid: device.uid,
+      createdAt: new Date(),
+      expiresAt: getSessionExpiresAt(),
+    });
+    return { status: 'authorized', token };
   }
 
   async logoutToken(token: string): Promise<void> {
@@ -1297,23 +1486,161 @@ export class MongoDataStore implements DataStore {
     return null;
   }
 
+  private async ensurePlaygroundStory(db: Db): Promise<PublicStoryDoc> {
+    const seed = createPlaygroundStory();
+    const now = new Date();
+    const storiesCol = this.col<PublicStoryDoc>(db, 'publicStories');
+    let story: PublicStoryDoc | null;
+    try {
+      story = await storiesCol.findOneAndUpdate(
+        { _id: { $eq: PLAYGROUND_STORY_ID } },
+        {
+          $setOnInsert: {
+            ...seed,
+            _id: PLAYGROUND_STORY_ID,
+            createdAt: now,
+            updatedAt: now,
+          },
+        },
+        { upsert: true, returnDocument: 'after' },
+      );
+    } catch (err) {
+      if ((err as { code?: number })?.code !== 11000) throw err;
+      story = await storiesCol.findOne({ _id: { $eq: PLAYGROUND_STORY_ID } });
+    }
+    if (!story || story.isPlayground !== true) {
+      throw makeAuthError('The reserved Playground story ID is unavailable.', 409, 'reserved_id');
+    }
+
+    const lastPostedTurn = await this.col<PlaygroundTurnDoc>(db, 'playgroundTurns')
+      .find({ storyId: { $eq: PLAYGROUND_STORY_ID } })
+      .sort({ turnNumber: -1 })
+      .limit(1)
+      .next();
+    try {
+      await this.col<PlaygroundCounterDoc>(db, 'playgroundCounters').updateOne(
+        { _id: { $eq: PLAYGROUND_STORY_ID } },
+        {
+          $max: {
+            nextTurnNumber: Math.max(
+              1,
+              lastPostedTurn?.turnNumber ?? 0,
+              ...story.turns.map((turn) => turn.turnNumber),
+            ),
+          },
+        },
+        { upsert: true },
+      );
+    } catch (err) {
+      if ((err as { code?: number })?.code !== 11000) throw err;
+    }
+    return story;
+  }
+
+  private async hydratePublicStory(db: Db, doc: PublicStoryDoc): Promise<PublicStoryWork> {
+    const story = toPublicStoryWork(doc);
+    if (!story.isPlayground) return story;
+
+    const turnDocs = await this.col<PlaygroundTurnDoc>(db, 'playgroundTurns')
+      .find({ storyId: { $eq: story.id } })
+      .sort({ turnNumber: 1 })
+      .toArray();
+    const postedTurns = turnDocs.map((turnDoc) => turnDoc.turn);
+    const turns = [...story.turns, ...postedTurns].sort(
+      (left, right) => left.turnNumber - right.turnNumber,
+    );
+    return {
+      ...story,
+      turns,
+      wordCount: turns.reduce(
+        (total, turn) =>
+          total + turn.prose.join(' ').trim().split(/\s+/).filter(Boolean).length,
+        0,
+      ),
+    };
+  }
+
   async listPublicStories(): Promise<PublicStoryWork[]> {
     const db = await this.ensureDb();
+    const playgroundDoc = await this.ensurePlaygroundStory(db);
     const docs = await this.col<PublicStoryDoc>(db, 'publicStories')
-      .find({ isPrivate: { $eq: false } })
+      .find({
+        isPrivate: { $eq: false },
+        _id: { $ne: PLAYGROUND_STORY_ID },
+      })
       .sort({ updatedAtMs: -1 })
-      .limit(200)
+      .limit(199)
       .toArray();
-    return docs.map((doc) => toPublicStoryWork(doc));
+    const stories = await Promise.all(docs.map((doc) => this.hydratePublicStory(db, doc)));
+    stories.push(await this.hydratePublicStory(db, playgroundDoc));
+    return stories.sort((left, right) => right.updatedAtMs - left.updatedAtMs);
   }
 
   async getPublicStory(publicId: string): Promise<PublicStoryWork | null> {
     if (!VALID_ID_RE.test(publicId)) return null;
     const db = await this.ensureDb();
+    if (publicId === PLAYGROUND_STORY_ID) await this.ensurePlaygroundStory(db);
     const doc = await this.col<PublicStoryDoc>(db, 'publicStories').findOne({
       _id: { $eq: publicId },
     });
-    return doc ? toPublicStoryWork(doc) : null;
+    return doc ? this.hydratePublicStory(db, doc) : null;
+  }
+
+  async addPlaygroundTurn(
+    publicId: string,
+    user: VerifiedUser | null,
+    payload: { sceneTitle: string; body: string },
+  ): Promise<PublicStoryWork | null> {
+    if (publicId !== PLAYGROUND_STORY_ID) return null;
+    const sceneTitle = payload.sceneTitle.trim().slice(0, 100) || 'A New Turn';
+    const body = payload.body.trim();
+    if (!body || body.length > 5000) return null;
+
+    const db = await this.ensureDb();
+    await this.ensurePlaygroundStory(db);
+    const counter = await this.col<PlaygroundCounterDoc>(db, 'playgroundCounters').findOneAndUpdate(
+      { _id: { $eq: PLAYGROUND_STORY_ID } },
+      { $inc: { nextTurnNumber: 1 } },
+      { returnDocument: 'after' },
+    );
+    if (!counter) {
+      throw new Error('Unable to allocate a Playground turn number.');
+    }
+
+    const now = Date.now();
+    const turn: StoryTurn = {
+      id: generateId('playturn'),
+      turnNumber: counter.nextTurnNumber,
+      authorName: user
+        ? (user.username || user.displayName || 'Author').slice(0, 120)
+        : 'Guest',
+      sceneTitle,
+      location: 'The Playground',
+      inStoryTime: 'Now',
+      userAction: null,
+      prose: body.split(/\r?\n/).map((line) => line.trim()).filter(Boolean),
+      choices: [],
+      selectedChoiceId: null,
+      activeCharacters: [],
+      continuityNotes: [],
+      continuityWarning: null,
+      timestamp: now,
+    };
+    await this.col<PlaygroundTurnDoc>(db, 'playgroundTurns').insertOne(
+      stripUndefined({
+        _id: turn.id,
+        storyId: PLAYGROUND_STORY_ID,
+        turnNumber: turn.turnNumber,
+        turn,
+        authorUid: user?.uid,
+        createdAtMs: now,
+      }),
+    );
+    await this.col<PublicStoryDoc>(db, 'publicStories').updateOne(
+      { _id: { $eq: PLAYGROUND_STORY_ID } },
+      { $max: { updatedAtMs: now, updatedAt: new Date(now) } },
+    );
+    return this.getPublicStory(PLAYGROUND_STORY_ID);
   }
 
   async syncPublicStory(
@@ -1324,6 +1651,9 @@ export class MongoDataStore implements DataStore {
       'id' | 'ownerUid' | 'authorName' | 'kudosCount' | 'commentCount' | 'createdAtMs' | 'updatedAtMs'
     > | null,
   ): Promise<PublicStoryWork | null> {
+    if (publicId === PLAYGROUND_STORY_ID) {
+      throw makeAuthError('The Playground story is managed by Lore Weaver.', 403, 'forbidden');
+    }
     if (!VALID_ID_RE.test(publicId)) {
       throw makeAuthError('Invalid public story ID.', 400, 'invalid_id');
     }
@@ -1373,6 +1703,9 @@ export class MongoDataStore implements DataStore {
   }
 
   async deletePublicStory(user: VerifiedUser, publicId: string): Promise<boolean> {
+    if (publicId === PLAYGROUND_STORY_ID) {
+      throw makeAuthError('The Playground story cannot be deleted.', 403, 'forbidden');
+    }
     if (!VALID_ID_RE.test(publicId)) return false;
     const db = await this.ensureDb();
     const col = this.col<PublicStoryDoc>(db, 'publicStories');
@@ -1556,16 +1889,32 @@ export class MongoDataStore implements DataStore {
   async listStoryComments(
     publicId: string,
     viewer?: VerifiedUser | null,
+    targetType?: CommentTargetType,
+    targetId?: string,
   ): Promise<StoryComment[]> {
     if (!VALID_ID_RE.test(publicId)) return [];
     const db = await this.ensureDb();
-    const [story, docs] = await Promise.all([
-      this.col<PublicStoryDoc>(db, 'publicStories').findOne({ _id: { $eq: publicId } }),
-      this.col<CommentDoc>(db, 'publicStoryComments')
-        .find({ storyId: { $eq: publicId } })
-        .sort({ createdAtMs: 1 })
-        .toArray(),
-    ]);
+    const story = await this.getPublicStory(publicId);
+    const query: Filter<CommentDoc> = { storyId: { $eq: publicId } };
+    if (targetType || targetId) {
+      const target = normalizeCommunityTarget(publicId, targetType, targetId);
+      if (!target || !story || !publicTargetExists(story, target.targetType, target.targetId)) {
+        return [];
+      }
+      if (target.targetType === 'story') {
+        query.$or = [
+          { targetType: 'story', targetId: publicId },
+          { targetType: { $exists: false } },
+        ];
+      } else {
+        query.targetType = target.targetType;
+        query.targetId = target.targetId;
+      }
+    }
+    const docs = await this.col<CommentDoc>(db, 'publicStoryComments')
+      .find(query)
+      .sort({ createdAtMs: 1 })
+      .toArray();
 
     const viewerCanModerate = story ? canModerateStoryComments(story, viewer) : isAdmin(viewer);
     const filtered = viewerCanModerate
@@ -1598,7 +1947,7 @@ export class MongoDataStore implements DataStore {
     if (!VALID_ID_RE.test(publicId)) return null;
     const db = await this.ensureDb();
     const storiesCol = this.col<PublicStoryDoc>(db, 'publicStories');
-    const story = await storiesCol.findOne({ _id: { $eq: publicId } });
+    const story = await this.getPublicStory(publicId);
     if (!story) return null;
 
     // Resolve commenter's authoritative story-level badge on the server
@@ -1740,33 +2089,70 @@ export class MongoDataStore implements DataStore {
     return false;
   }
 
-  async hasGivenKudo(publicId: string, kudoId: string): Promise<boolean> {
-    if (!VALID_ID_RE.test(publicId) || !/^[a-zA-Z0-9_-]{1,140}$/.test(kudoId)) return false;
+  async getKudosSummary(
+    publicId: string,
+    kudoId: string | null,
+    targetType?: CommentTargetType,
+    targetId?: string,
+  ): Promise<KudosSummary | null> {
+    if (
+      !VALID_ID_RE.test(publicId) ||
+      (kudoId !== null && !/^[a-zA-Z0-9_-]{1,140}$/.test(kudoId))
+    ) {
+      return null;
+    }
+    const target = normalizeCommunityTarget(publicId, targetType, targetId);
+    if (!target) return null;
     const db = await this.ensureDb();
-    const doc = await this.col<KudoDoc>(db, 'publicStoryKudos').findOne({
-      _id: { $eq: `${publicId}:${kudoId}` },
-    });
-    return Boolean(doc);
+    const story = await this.getPublicStory(publicId);
+    if (!story || !publicTargetExists(story, target.targetType, target.targetId)) return null;
+
+    const docId =
+      target.targetType === 'story'
+        ? `${publicId}:${kudoId}`
+        : `${publicId}:${target.targetType}:${target.targetId}:${kudoId}`;
+    const hasGiven =
+      kudoId !== null &&
+      Boolean(await this.col<KudoDoc>(db, 'publicStoryKudos').findOne({ _id: { $eq: docId } }));
+    const kudosCount =
+      target.targetType === 'story'
+        ? story.kudosCount ?? 0
+        : await this.col<KudoDoc>(db, 'publicStoryKudos').countDocuments({
+            storyId: { $eq: publicId },
+            targetType: { $eq: target.targetType },
+            targetId: { $eq: target.targetId },
+          });
+    return { kudosCount, hasGiven };
   }
 
   async giveKudo(
     publicId: string,
     kudoId: string,
     ownerUid: string | null,
+    targetType?: CommentTargetType,
+    targetId?: string,
   ): Promise<number | null> {
     if (!VALID_ID_RE.test(publicId) || !/^[a-zA-Z0-9_-]{1,140}$/.test(kudoId)) return null;
+    const target = normalizeCommunityTarget(publicId, targetType, targetId);
+    if (!target) return null;
     const db = await this.ensureDb();
     const storiesCol = this.col<PublicStoryDoc>(db, 'publicStories');
-    const story = await storiesCol.findOne({ _id: { $eq: publicId } });
-    if (!story) return null;
+    const story = await this.getPublicStory(publicId);
+    if (!story || !publicTargetExists(story, target.targetType, target.targetId)) return null;
 
-    const docId = `${publicId}:${kudoId}`;
+    const isStoryTarget = target.targetType === 'story';
+    const docId = isStoryTarget
+      ? `${publicId}:${kudoId}`
+      : `${publicId}:${target.targetType}:${target.targetId}:${kudoId}`;
     try {
       await this.col<KudoDoc>(db, 'publicStoryKudos').insertOne(
         stripUndefined({
           _id: docId,
           storyId: publicId,
           kudoId,
+          ...(!isStoryTarget
+            ? { targetType: target.targetType, targetId: target.targetId }
+            : {}),
           ownerUid: ownerUid ?? undefined,
           isAnonymous: !ownerUid,
           createdAt: new Date(),
@@ -1774,9 +2160,22 @@ export class MongoDataStore implements DataStore {
       );
     } catch (err) {
       if ((err as { code?: number })?.code === 11000) {
-        return story.kudosCount ?? 0;
+        if (isStoryTarget) return story.kudosCount ?? 0;
+        return this.col<KudoDoc>(db, 'publicStoryKudos').countDocuments({
+          storyId: { $eq: publicId },
+          targetType: { $eq: target.targetType },
+          targetId: { $eq: target.targetId },
+        });
       }
       throw err;
+    }
+
+    if (!isStoryTarget) {
+      return this.col<KudoDoc>(db, 'publicStoryKudos').countDocuments({
+        storyId: { $eq: publicId },
+        targetType: { $eq: target.targetType },
+        targetId: { $eq: target.targetId },
+      });
     }
 
     const updated = await storiesCol.findOneAndUpdate(
@@ -1790,39 +2189,56 @@ export class MongoDataStore implements DataStore {
   async getStoryReactions(
     publicId: string,
     actorId: string | null,
+    targetType?: CommentTargetType,
+    targetId?: string,
   ): Promise<StoryReactionSummary | null> {
     if (!VALID_ID_RE.test(publicId)) return null;
+    const target = normalizeCommunityTarget(publicId, targetType, targetId);
+    if (!target) return null;
     const db = await this.ensureDb();
-    const story = await this.col<PublicStoryDoc>(db, 'publicStories').findOne({
-      _id: { $eq: publicId },
-    });
-    if (!story) return null;
+    const story = await this.getPublicStory(publicId);
+    if (!story || !publicTargetExists(story, target.targetType, target.targetId)) return null;
 
     const reactionsCol = this.col<ReactionDoc>(db, 'publicStoryReactions');
     const myReactions: StoryReactionKey[] = [];
-    if (actorId && /^[a-zA-Z0-9_-]{1,140}$/.test(actorId)) {
-      const mine = await reactionsCol
-        .find({ storyId: { $eq: publicId }, actorId: { $eq: actorId } })
-        .toArray();
-      for (const r of mine) {
-        if (isValidReactionKey(r.reactionKey)) {
-          myReactions.push(r.reactionKey);
+    const isStoryTarget = target.targetType === 'story';
+    const targetFilter: Filter<ReactionDoc> = isStoryTarget
+      ? {
+          $or: [
+            { targetType: { $exists: false } },
+            { targetType: 'story', targetId: publicId },
+          ],
         }
+      : { targetType: target.targetType, targetId: target.targetId };
+    const scopedReactions = await reactionsCol
+      .find({ storyId: { $eq: publicId }, ...targetFilter })
+      .toArray();
+    for (const reaction of scopedReactions) {
+      if (isValidReactionKey(reaction.reactionKey)) {
+        if (actorId && reaction.actorId === actorId) myReactions.push(reaction.reactionKey);
       }
     }
 
     const counts: Record<string, number> = {};
-    if (story.reactionCounts && typeof story.reactionCounts === 'object') {
+    if (isStoryTarget && story.reactionCounts && typeof story.reactionCounts === 'object') {
       for (const [k, v] of Object.entries(story.reactionCounts)) {
         if (isValidReactionKey(k) && typeof v === 'number' && v > 0) {
           counts[k] = v;
+        }
+      }
+    } else {
+      for (const reaction of scopedReactions) {
+        if (isValidReactionKey(reaction.reactionKey)) {
+          counts[reaction.reactionKey] = (counts[reaction.reactionKey] ?? 0) + 1;
         }
       }
     }
     return {
       counts,
       myReactions,
-      megaKudosCount: Math.max(0, story.megaKudosCount ?? counts.mega_kudos ?? 0),
+      megaKudosCount: isStoryTarget
+        ? Math.max(0, story.megaKudosCount ?? counts.mega_kudos ?? 0)
+        : counts.mega_kudos ?? 0,
     };
   }
 
@@ -1831,6 +2247,8 @@ export class MongoDataStore implements DataStore {
     reactionKey: StoryReactionKey,
     actorId: string,
     ownerUid: string | null,
+    targetType?: CommentTargetType,
+    targetId?: string,
   ): Promise<StoryReactionSummary | null> {
     if (
       !VALID_ID_RE.test(publicId) ||
@@ -1839,13 +2257,18 @@ export class MongoDataStore implements DataStore {
     ) {
       return null;
     }
+    const target = normalizeCommunityTarget(publicId, targetType, targetId);
+    if (!target) return null;
     const db = await this.ensureDb();
     const storiesCol = this.col<PublicStoryDoc>(db, 'publicStories');
-    const story = await storiesCol.findOne({ _id: { $eq: publicId } });
-    if (!story) return null;
+    const story = await this.getPublicStory(publicId);
+    if (!story || !publicTargetExists(story, target.targetType, target.targetId)) return null;
 
     const reactionsCol = this.col<ReactionDoc>(db, 'publicStoryReactions');
-    const docId = `${publicId}:${reactionKey}:${actorId}`;
+    const isStoryTarget = target.targetType === 'story';
+    const docId = isStoryTarget
+      ? `${publicId}:${reactionKey}:${actorId}`
+      : `${publicId}:${target.targetType}:${target.targetId}:${reactionKey}:${actorId}`;
     const existing = await reactionsCol.findOne({ _id: { $eq: docId } });
 
     if (existing) {
@@ -1858,6 +2281,9 @@ export class MongoDataStore implements DataStore {
             storyId: publicId,
             reactionKey,
             actorId,
+            ...(!isStoryTarget
+              ? { targetType: target.targetType, targetId: target.targetId }
+              : {}),
             ownerUid: ownerUid ?? undefined,
             isAnonymous: !ownerUid,
             createdAt: new Date(),
@@ -1869,19 +2295,27 @@ export class MongoDataStore implements DataStore {
     }
 
     // Recompute exact reaction count from source documents so counts can never drift negative
-    const keyCount = await reactionsCol.countDocuments({
-      storyId: { $eq: publicId },
-      reactionKey: { $eq: reactionKey },
-    });
-    const setFields: Record<string, unknown> = {
-      [`reactionCounts.${reactionKey}`]: keyCount,
-    };
-    if (reactionKey === 'mega_kudos') {
-      setFields.megaKudosCount = keyCount;
+    if (isStoryTarget) {
+      const keyCount = await reactionsCol.countDocuments({
+        storyId: { $eq: publicId },
+        reactionKey: { $eq: reactionKey },
+        targetType: { $exists: false },
+      });
+      const setFields: Record<string, unknown> = {
+        [`reactionCounts.${reactionKey}`]: keyCount,
+      };
+      if (reactionKey === 'mega_kudos') {
+        setFields.megaKudosCount = keyCount;
+      }
+      await storiesCol.updateOne({ _id: { $eq: publicId } }, { $set: setFields });
     }
-    await storiesCol.updateOne({ _id: { $eq: publicId } }, { $set: setFields });
 
-    return this.getStoryReactions(publicId, actorId);
+    return this.getStoryReactions(
+      publicId,
+      actorId,
+      target.targetType,
+      target.targetId,
+    );
   }
 
   async listCollections(uid: string): Promise<UserCollection[]> {

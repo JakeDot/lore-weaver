@@ -8,6 +8,7 @@ import { createApiApp } from '../../server/apiApp';
 import { MongoDataStore } from '../../server/mongoStore';
 import type { StoryProject } from '../../src/types/story';
 import { stripChaptersForCloud, stripTurnsForCloud } from '../../src/utils/cloudSanitize';
+import { PLAYGROUND_STORY_ID } from '../../src/utils/playground';
 
 // Minimal valid 1x1 PNG binary (67 bytes)
 const SAMPLE_PNG_BASE64 =
@@ -178,6 +179,36 @@ describe('MongoDB GridFS binary storage & streamlined chapter illustration evalu
       user: { uid: string };
     };
 
+    const cliStartRes = await fetch(`${baseUrl}/api/auth/cli/device`, { method: 'POST' });
+    expect(cliStartRes.status).toBe(201);
+    const cliDevice = (await cliStartRes.json()) as {
+      deviceCode: string;
+      userCode: string;
+    };
+    const cliAuthorizeRes = await fetch(`${baseUrl}/api/auth/cli/device/authorize`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${readerSession.token}`,
+      },
+      body: JSON.stringify({ userCode: cliDevice.userCode }),
+    });
+    expect(cliAuthorizeRes.status).toBe(200);
+    const cliTokenRes = await fetch(`${baseUrl}/api/auth/cli/device/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceCode: cliDevice.deviceCode }),
+    });
+    expect(cliTokenRes.status).toBe(200);
+    const cliSession = (await cliTokenRes.json()) as { token: string };
+    expect(
+      (
+        await fetch(`${baseUrl}/api/auth/me`, {
+          headers: { Authorization: `Bearer ${cliSession.token}` },
+        })
+      ).status,
+    ).toBe(200);
+
     // 2. Post two stories to MongoDB
     const story1 = buildStory('story-gridfs-1', 'The Container of Secrets', 'ch-gridfs-1');
     const story2 = buildStory('story-gridfs-2', 'Midnight at the Connection Pool', 'ch-gridfs-2');
@@ -335,6 +366,67 @@ describe('MongoDB GridFS binary storage & streamlined chapter illustration evalu
     });
     expect(publishRes.status).toBe(200);
 
+    const targetCommentRes = await fetch(
+      `${baseUrl}/api/public-stories/pub-gridfs-1/comments`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${readerSession.token}`,
+        },
+        body: JSON.stringify({
+          body: 'The first turn opens beautifully.',
+          targetType: 'turn',
+          targetId: story1.turns[0].id,
+        }),
+      },
+    );
+    expect(targetCommentRes.status).toBe(201);
+    const targetCommentsRes = await fetch(
+      `${baseUrl}/api/public-stories/pub-gridfs-1/comments?targetType=scene&targetId=${story1.turns[0].id}`,
+      { headers: { Authorization: `Bearer ${readerSession.token}` } },
+    );
+    const targetComments = (await targetCommentsRes.json()) as { comments: Array<{ targetId?: string }> };
+    expect(targetComments.comments).toHaveLength(1);
+    expect(targetComments.comments[0].targetId).toBe(story1.turns[0].id);
+
+    const targetKudoRes = await fetch(`${baseUrl}/api/public-stories/pub-gridfs-1/kudos`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${readerSession.token}`,
+      },
+      body: JSON.stringify({
+        targetType: 'scene',
+        targetId: story1.turns[0].id,
+      }),
+    });
+    expect((await targetKudoRes.json() as { kudosCount: number }).kudosCount).toBe(1);
+    const targetKudoSummary = await fetch(
+      `${baseUrl}/api/public-stories/pub-gridfs-1/kudos?targetType=turn&targetId=${story1.turns[0].id}`,
+      { headers: { Authorization: `Bearer ${readerSession.token}` } },
+    );
+    expect(await targetKudoSummary.json()).toEqual({ kudosCount: 1, hasGiven: true });
+
+    const targetReactionRes = await fetch(
+      `${baseUrl}/api/public-stories/pub-gridfs-1/reactions`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${readerSession.token}`,
+        },
+        body: JSON.stringify({
+          reactionKey: 'spark',
+          targetType: 'chapter',
+          targetId: 'ch-gridfs-1',
+        }),
+      },
+    );
+    expect(
+      ((await targetReactionRes.json()) as { counts: Record<string, number> }).counts.spark,
+    ).toBe(1);
+
     // Fetch public story back and confirm chapter illustration URL survived intact
     const getPublicRes = await fetch(`${baseUrl}/api/public-stories/pub-gridfs-1`);
     expect(getPublicRes.status).toBe(200);
@@ -451,5 +543,31 @@ describe('MongoDB GridFS binary storage & streamlined chapter illustration evalu
       .collection('media.chunks')
       .countDocuments({ files_id: new ObjectId(uploaded.media.id) });
     expect(remainingChunks).toBe(0);
+  }, 30_000);
+
+  it('persists concurrent public Playground turns with distinct ordered numbers', async () => {
+    const seed = await store.getPublicStory(PLAYGROUND_STORY_ID);
+    expect(seed?.isPlayground).toBe(true);
+
+    const responses = await Promise.all([
+      fetch(`${baseUrl}/api/public-stories/${PLAYGROUND_STORY_ID}/turns`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ body: 'First public continuation.' }),
+      }),
+      fetch(`${baseUrl}/api/public-stories/${PLAYGROUND_STORY_ID}/turns`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ body: 'Second public continuation.' }),
+      }),
+    ]);
+    expect(responses.map((response) => response.status)).toEqual([201, 201]);
+
+    const story = await store.getPublicStory(PLAYGROUND_STORY_ID);
+    expect(story?.turns.map((turn) => turn.turnNumber)).toEqual([1, 2, 3]);
+    expect(story?.turns.slice(1).map((turn) => turn.authorName)).toEqual(['Guest', 'Guest']);
+    expect(story?.turns.slice(1).map((turn) => turn.prose[0])).toEqual(
+      expect.arrayContaining(['First public continuation.', 'Second public continuation.']),
+    );
   }, 30_000);
 });

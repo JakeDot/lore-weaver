@@ -95,6 +95,7 @@ export interface StoryTurnVersion {
 export interface StoryTurn {
   id: string;
   turnNumber: number;
+  authorName?: string;
   sceneTitle: string;
   location: string;
   inStoryTime: string;
@@ -212,6 +213,7 @@ export interface StoryMember {
 
 export interface PublicStoryWork {
   id: string;
+  isPlayground?: boolean;
   ownerUid: string;
   sourceStoryId: string;
   authorName: string;

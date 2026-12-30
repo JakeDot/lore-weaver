@@ -1190,12 +1190,333 @@ run_local_image_gen() {
   printf 'Generated %s (%dx%d %s) -> %s (/%s)\n' "$kind" "$img_w" "$img_h" "$fmt" "$out_file" "$(git_hash_safe "$out_file")"
 }
 
+snape_config_dir() {
+  printf '%s' "${SNAPE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/lore-weaver}"
+}
+
+snape_server_url() {
+  local config_dir stored
+  config_dir="$(snape_config_dir)"
+  stored=""
+  [ ! -f "$config_dir/server" ] || stored="$(cat "$config_dir/server")"
+  printf '%s' "${SNAPE_SERVER_URL:-${stored:-https://lore-weaver.ai.studio}}" | sed 's:/*$::'
+}
+
+snape_token_file() {
+  printf '%s/session' "$(snape_config_dir)"
+}
+
+snape_load_token() {
+  local token_file
+  SNAPE_ACCESS_TOKEN=""
+  if command -v secret-tool >/dev/null 2>&1; then
+    SNAPE_ACCESS_TOKEN="$(secret-tool lookup service lore-weaver-snape account "${USER:-snape}" 2>/dev/null || true)"
+  elif command -v security >/dev/null 2>&1; then
+    SNAPE_ACCESS_TOKEN="$(security find-generic-password -s com.loreweaver.snape -a "${USER:-snape}" -w 2>/dev/null || true)"
+  fi
+  [ -n "$SNAPE_ACCESS_TOKEN" ] && { export SNAPE_ACCESS_TOKEN; return; }
+  token_file="$(snape_token_file)"
+  if [ -f "$token_file" ]; then
+    SNAPE_ACCESS_TOKEN="$(cat "$token_file")"
+    export SNAPE_ACCESS_TOKEN
+  else
+    SNAPE_ACCESS_TOKEN=""
+  fi
+}
+
+snape_save_token() {
+  local config_dir token_file
+  config_dir="$(snape_config_dir)"
+  token_file="$config_dir/session"
+  if command -v secret-tool >/dev/null 2>&1 &&
+    printf '%s' "$1" | secret-tool store --label='Lore Weaver Snape CLI' --stdin service lore-weaver-snape account "${USER:-snape}" >/dev/null 2>&1; then
+    rm -f "$token_file"
+    return
+  fi
+  if command -v security >/dev/null 2>&1 &&
+    security add-generic-password -U -s com.loreweaver.snape -a "${USER:-snape}" -w "$1" >/dev/null 2>&1; then
+    rm -f "$token_file"
+    return
+  fi
+  umask 077
+  mkdir -p "$config_dir"
+  printf '%s' "$1" > "$token_file"
+  chmod 600 "$token_file" 2>/dev/null || true
+}
+
+snape_json_field() {
+  python3 -c 'import json,sys; value=json.load(sys.stdin);
+key=sys.argv[1];
+for part in key.split("."): value=value.get(part) if isinstance(value,dict) else None
+if value is not None: print(value)' "$1"
+}
+
+snape_api_request() {
+  local method="$1" path="$2" payload="${3:-}" server response status body
+  server="$(snape_server_url)"
+  case "$server" in
+    https://*|http://*) ;;
+    *) printf 'Invalid server URL: expected http:// or https://\n' >&2; return 2 ;;
+  esac
+  snape_load_token
+  local -a args
+  args=(--silent --show-error --connect-timeout 10 --max-time 30 -X "$method" -H 'Accept: application/json')
+  if [ -n "$SNAPE_ACCESS_TOKEN" ]; then
+    args+=(-H "Authorization: Bearer $SNAPE_ACCESS_TOKEN")
+  fi
+  if [ -n "$payload" ]; then
+    args+=(-H 'Content-Type: application/json' --data-binary "$payload")
+  fi
+  if ! response="$(curl "${args[@]}" --write-out $'\n%{http_code}' "$server$path")"; then
+    printf 'Unable to reach Lore Weaver at %s\n' "$server" >&2
+    return 1
+  fi
+  status="${response##*$'\n'}"
+  body="${response%$'\n'*}"
+  case "$status" in
+    2??) printf '%s' "$body" ;;
+    *)
+      printf '%s' "$body" | python3 -c 'import json,sys;
+try:
+ d=json.load(sys.stdin); print(d.get("error", "Lore Weaver request failed."))
+except Exception: print("Lore Weaver request failed.")' >&2
+      return 1
+      ;;
+  esac
+}
+
+snape_open_url() {
+  if command -v xdg-open >/dev/null 2>&1; then
+    xdg-open "$1" >/dev/null 2>&1 &
+  elif command -v open >/dev/null 2>&1; then
+    open "$1" >/dev/null 2>&1 &
+  else
+    return 1
+  fi
+}
+
+snape_auth_command() {
+  local action="${1:-status}" response device_code user_code verify_path interval token tries server
+  [ "$#" -eq 0 ] || shift
+  case "$action" in
+    login)
+      server="$(snape_server_url)"
+      while [ "$#" -gt 0 ]; do
+        case "$1" in
+          --server)
+            [ "$#" -ge 2 ] || { printf 'Usage: snape auth login [--server URL]\n' >&2; return 2; }
+            server="${2%/}"
+            shift 2
+            ;;
+          *)
+            printf 'Unknown auth login option: %s\n' "$1" >&2
+            return 2
+            ;;
+        esac
+      done
+      case "$server" in https://*|http://*) ;; *) printf 'Invalid server URL.\n' >&2; return 2 ;; esac
+      mkdir -p "$(snape_config_dir)"
+      printf '%s' "$server" > "$(snape_config_dir)/server"
+      chmod 600 "$(snape_config_dir)/server" 2>/dev/null || true
+      response="$(snape_api_request POST /api/auth/cli/device '{}')" || return 1
+      device_code="$(printf '%s' "$response" | snape_json_field deviceCode)"
+      user_code="$(printf '%s' "$response" | snape_json_field userCode)"
+      verify_path="$(printf '%s' "$response" | snape_json_field verificationPath)"
+      interval="$(printf '%s' "$response" | snape_json_field intervalSeconds)"
+      [ -n "$interval" ] || interval=3
+      [ -n "$device_code" ] && [ -n "$user_code" ] && [ -n "$verify_path" ] || {
+        printf 'Lore Weaver returned an invalid device authorization response.\n' >&2
+        return 1
+      }
+      printf 'Authorize Snape CLI for your Lore Weaver account.\n\n'
+      printf '  Visit: %s%s\n  Code:  %s\n\n' "$server" "$verify_path" "$user_code"
+      if [ "${SNAPE_NO_BROWSER:-0}" != "1" ] && ! snape_open_url "$server$verify_path"; then
+        printf 'No browser opener found; open the URL above manually.\n'
+      fi
+      printf 'Waiting for browser authorization'
+      tries=0
+      while [ "$tries" -lt 200 ]; do
+        sleep "$interval"
+        response="$(SNAPE_ACCESS_TOKEN= snape_api_request POST /api/auth/cli/device/token "{\"deviceCode\":\"$device_code\"}")" || return 1
+        token="$(printf '%s' "$response" | snape_json_field token)"
+        if [ -n "$token" ]; then
+          snape_save_token "$token"
+          printf '\nSnape CLI is signed in to %s.\n' "$server"
+          response="$(snape_api_request GET /api/auth/me)" || return 1
+          printf '%s\n' "$response" | python3 -c 'import json,sys; u=json.load(sys.stdin).get("user",{}); print("Signed in as %s" % (u.get("email") or u.get("displayName") or "Lore Weaver user"))'
+          return 0
+        fi
+        printf '.'
+        tries=$((tries + 1))
+      done
+      printf '\nAuthorization expired; run `snape auth login` again.\n' >&2
+      return 1
+      ;;
+    status)
+      snape_load_token
+      if [ -z "$SNAPE_ACCESS_TOKEN" ]; then
+        printf 'Not signed in. Run `snape auth login`.\n'
+        return 0
+      fi
+      response="$(snape_api_request GET /api/auth/me)" || return 1
+      printf '%s\n' "$response" | python3 -c 'import json,sys; d=json.load(sys.stdin); u=d.get("user",{}); print("Signed in as %s (%s)" % (u.get("email") or u.get("displayName") or "Lore Weaver user", u.get("uid", "unknown")))'
+      ;;
+    logout)
+      snape_load_token
+      if [ -n "$SNAPE_ACCESS_TOKEN" ]; then
+        if ! snape_api_request POST /api/auth/logout '{}' >/dev/null; then
+          printf 'Remote logout failed; removing the local token anyway.\n' >&2
+        fi
+      fi
+      if command -v secret-tool >/dev/null 2>&1; then
+        secret-tool clear service lore-weaver-snape account "${USER:-snape}" >/dev/null 2>&1 || true
+      elif command -v security >/dev/null 2>&1; then
+        security delete-generic-password -s com.loreweaver.snape -a "${USER:-snape}" >/dev/null 2>&1 || true
+      fi
+      rm -f "$(snape_token_file)"
+      printf 'Snape CLI signed out.\n'
+      ;;
+    *)
+      printf 'Usage: snape auth login [--server URL] | status | logout\n' >&2
+      return 2
+      ;;
+  esac
+}
+
+snape_community_command() {
+  local action="${2:-}" public_id="${3:-}" target_type="" target_id="" as_json=0
+  local body="" reaction_key="" query="" url response method
+  [ "$#" -lt 2 ] || shift 2
+  case "$action" in
+    stories)
+      response="$(snape_api_request GET /api/public-stories)" || return 1
+      printf '%s' "$response" | python3 -c 'import json,sys; d=json.load(sys.stdin); stories=d.get("stories",[]);
+if "--json" in sys.argv: print(json.dumps(d,indent=2))
+else:
+ [print("%s\\t%s\\t%s" % (s.get("id",""),s.get("title","Untitled"),s.get("authorName",""))) for s in stories]' "$@"
+      ;;
+    comment|comments|kudos|reactions)
+      case "$public_id" in
+        *[!A-Za-z0-9_-]*|'') printf 'A valid public story ID is required.\n' >&2; return 2 ;;
+      esac
+      shift
+      snape_community_resource_command "$action" "$public_id" "$@"
+      ;;
+    *)
+      printf 'Usage: snape community stories | comments <id> | comment <id> <text> | kudos <id> [give] | reactions <id> [toggle KEY]\n' >&2
+      return 2
+      ;;
+  esac
+}
+
+snape_community_resource_command() {
+  local action="$1" public_id="$2" target_type="" target_id="" as_json=0
+  local body="" reaction_key="" query="" url response method
+  shift 2
+  case "$action" in
+    comments|comment)
+      if [ "$action" = comment ]; then
+        body="${1:-}"
+        [ -n "$body" ] || { printf 'Usage: snape community comment <public-story-id> <text> [--target chapter|turn] [--id ID]\n' >&2; return 2; }
+        shift
+        method=POST
+      else
+        method=GET
+      fi
+      while [ "$#" -gt 0 ]; do
+        case "$1" in
+          --target) [ "$#" -ge 2 ] || return 2; target_type="$2"; shift 2 ;;
+          --id) [ "$#" -ge 2 ] || return 2; target_id="$2"; shift 2 ;;
+          --json) as_json=1; shift ;;
+          *) printf 'Unknown community option: %s\n' "$1" >&2; return 2 ;;
+        esac
+      done
+      case "$target_type" in turn) target_type=scene ;; ""|story|chapter|scene) ;; *) printf 'Target must be story, chapter, or turn.\n' >&2; return 2 ;; esac
+      if [ "$target_type" = chapter ] || [ "$target_type" = scene ]; then
+        [ -n "$target_id" ] || { printf 'A chapter or turn target requires --id.\n' >&2; return 2; }
+      fi
+      if [ -n "$target_id" ]; then
+        case "$target_id" in *[!A-Za-z0-9_-]*) printf 'Invalid target ID.\n' >&2; return 2 ;; esac
+      fi
+      if [ "$method" = POST ]; then
+        [ -n "$target_type" ] || target_type=story
+        [ -n "$target_id" ] || target_id="$public_id"
+        body="$(python3 -c 'import json,sys; print(json.dumps({"body":sys.argv[1],"targetType":sys.argv[2],"targetId":sys.argv[3]}))' "$body" "$target_type" "$target_id")"
+        response="$(snape_api_request POST "/api/public-stories/$public_id/comments" "$body")" || return 1
+      else
+        if [ -n "$target_type" ]; then
+          [ -n "$target_id" ] || target_id="$public_id"
+          query="?targetType=$target_type&targetId=$target_id"
+        fi
+        response="$(snape_api_request GET "/api/public-stories/$public_id/comments$query")" || return 1
+      fi
+      if [ "$as_json" -eq 1 ]; then
+        printf '%s\n' "$response" | python3 -m json.tool
+      else
+        printf '%s\n' "$response" | python3 -c 'import json,sys; d=json.load(sys.stdin); comments=d.get("comments") or ([d["comment"]] if "comment" in d else []);
+if not comments: print("No comments.")
+else:
+ [print("[%s] %s (%s): %s" % (c.get("targetLabel") or c.get("targetType") or "story",c.get("authorName","Reader"),c.get("moderationStatus","approved"),c.get("body",""))) for c in comments]'
+      fi
+      ;;
+    kudos|reactions)
+      if [ "$action" = kudos ] && [ "${1:-}" = give ]; then
+        shift
+        method=POST
+      elif [ "$action" = reactions ] && [ "${1:-}" = toggle ]; then
+        shift
+        reaction_key="${1:-}"
+        [ -n "$reaction_key" ] || { printf 'Usage: snape community reactions toggle <public-story-id> <reaction-key> [--target ...]\n' >&2; return 2; }
+        shift
+        method=POST
+      else
+        method=GET
+      fi
+      while [ "$#" -gt 0 ]; do
+        case "$1" in
+          --target) [ "$#" -ge 2 ] || return 2; target_type="$2"; shift 2 ;;
+          --id) [ "$#" -ge 2 ] || return 2; target_id="$2"; shift 2 ;;
+          --json) as_json=1; shift ;;
+          *) printf 'Unknown community option: %s\n' "$1" >&2; return 2 ;;
+        esac
+      done
+      case "$target_type" in turn) target_type=scene ;; ""|story|chapter|scene) ;; *) printf 'Target must be story, chapter, or turn.\n' >&2; return 2 ;; esac
+      [ -n "$target_type" ] || target_type=story
+      [ -n "$target_id" ] || target_id="$public_id"
+      url="/api/public-stories/$public_id/$action?targetType=$target_type&targetId=$target_id"
+      if [ "$method" = POST ]; then
+        if [ "$action" = kudos ]; then
+          body="$(python3 -c 'import json,sys; print(json.dumps({"targetType":sys.argv[1],"targetId":sys.argv[2]}))' "$target_type" "$target_id")"
+        else
+          body="$(python3 -c 'import json,sys; print(json.dumps({"reactionKey":sys.argv[1],"targetType":sys.argv[2],"targetId":sys.argv[3]}))' "$reaction_key" "$target_type" "$target_id")"
+        fi
+        response="$(snape_api_request POST "/api/public-stories/$public_id/$action" "$body")" || return 1
+      else
+        response="$(snape_api_request GET "$url")" || return 1
+      fi
+      if [ "$as_json" -eq 1 ]; then
+        printf '%s\n' "$response" | python3 -m json.tool
+      else
+        printf '%s\n' "$response" | python3 -m json.tool
+      fi
+      ;;
+  esac
+}
+
 cmd="${1:-help}"
 if [ "$#" -gt 0 ]; then
   shift
 fi
 
 case "$cmd" in
+  auth)
+    snape_auth_command "$@"
+    ;;
+
+  community)
+    snape_community_command community "$@"
+    ;;
+
   clone)
     src_url="${1:-}"
     target_dir="${2:-}"
@@ -2142,6 +2463,13 @@ GEN_USAGE
     cat <<'USAGE'
 Snape CLI (snape.sh) — Lore Weaver Git CLI
 Commands:
+  snape auth login [--server URL]           Sign in through Lore Weaver in a browser
+  snape auth status|logout                 Inspect or revoke the CLI session
+  snape community stories [--json]          List public stories
+  snape community comments <id> [options]   Fetch story/chapter/turn comments
+  snape community comment <id> <text>       Post an authenticated comment
+  snape community kudos <id> [give]          Fetch or give story/chapter/turn kudos
+  snape community reactions <id> [toggle KEY] Fetch or toggle scoped reactions
   snape clone <url-or-slug> [dir]          Clone a story directly as a Git repo
   snape init [story-slug|--all]            Initialize story as local Git repo
   snape ls                                 List all stories and files
@@ -2170,6 +2498,13 @@ USAGE
       cat <<'USAGE'
 Snape CLI (snape.sh) — Lore Weaver Git CLI
 Commands:
+  snape auth login [--server URL]           Sign in through Lore Weaver in a browser
+  snape auth status|logout                 Inspect or revoke the CLI session
+  snape community stories [--json]          List public stories
+  snape community comments <id> [options]   Fetch story/chapter/turn comments
+  snape community comment <id> <text>       Post an authenticated comment
+  snape community kudos <id> [give]          Fetch or give story/chapter/turn kudos
+  snape community reactions <id> [toggle KEY] Fetch or toggle scoped reactions
   snape clone <url-or-slug> [dir]          Clone a story directly as a Git repo
   snape init [story-slug|--all]            Initialize story as local Git repo
   snape ls                                 List all stories and files
@@ -2249,9 +2584,242 @@ function Commit-StoryAuto([string]$Slug, [string]$DirValue, [string]$Msg) {
   }
 }
 
+function Get-SnapeConfigDir {
+  if ($env:SNAPE_CONFIG_DIR) { return $env:SNAPE_CONFIG_DIR }
+  if ($env:APPDATA) { return (Join-Path $env:APPDATA 'LoreWeaver\Snape') }
+  return (Join-Path $env:USERPROFILE '.config\lore-weaver')
+}
+
+function Get-SnapeServer {
+  if ($env:SNAPE_SERVER_URL) { return $env:SNAPE_SERVER_URL.TrimEnd('/') }
+  $serverFile = Join-Path (Get-SnapeConfigDir) 'server'
+  if (Test-Path -LiteralPath $serverFile) {
+    $saved = (Get-Content -LiteralPath $serverFile -Raw).Trim()
+    if ($saved) { return $saved.TrimEnd('/') }
+  }
+  return 'https://lore-weaver.ai.studio'
+}
+
+function Get-SnapeToken {
+  $tokenFile = Join-Path (Get-SnapeConfigDir) 'session'
+  if (-not (Test-Path -LiteralPath $tokenFile)) { return '' }
+  $secure = Get-Content -LiteralPath $tokenFile -Raw | ConvertTo-SecureString
+  $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+  try { return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer) }
+  finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer) }
+}
+
+function Save-SnapeToken([string]$Token) {
+  $dir = Get-SnapeConfigDir
+  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  ConvertTo-SecureString $Token -AsPlainText -Force |
+    ConvertFrom-SecureString |
+    Set-Content -LiteralPath (Join-Path $dir 'session') -NoNewline
+}
+
+function Invoke-SnapeApi([string]$Method, [string]$Path, $Body = $null, [switch]$Anonymous) {
+  $server = Get-SnapeServer
+  if (-not $server.StartsWith('https://') -and -not $server.StartsWith('http://')) {
+    throw 'SNAPE_SERVER_URL must start with http:// or https://.'
+  }
+  $headers = @{ Accept = 'application/json' }
+  if (-not $Anonymous) {
+    $token = Get-SnapeToken
+    if ($token) { $headers.Authorization = "Bearer $token" }
+  }
+  $params = @{
+    Method = $Method
+    Uri = "$server$Path"
+    Headers = $headers
+    ErrorAction = 'Stop'
+  }
+  if ($null -ne $Body) {
+    $params.ContentType = 'application/json'
+    $params.Body = ($Body | ConvertTo-Json -Compress -Depth 20)
+  }
+  try { return Invoke-RestMethod @params }
+  catch {
+    $message = $_.ErrorDetails.Message
+    if ($message) {
+      try { $message = ($message | ConvertFrom-Json).error } catch {}
+    }
+    if (-not $message) { $message = $_.Exception.Message }
+    throw $message
+  }
+}
+
+function Invoke-SnapeAuth([string[]]$ArgsValue) {
+  $action = if ($ArgsValue.Length) { $ArgsValue[0].ToLowerInvariant() } else { 'status' }
+  if ($action -eq 'login') {
+    $server = Get-SnapeServer
+    for ($i = 1; $i -lt $ArgsValue.Length; $i++) {
+      if ($ArgsValue[$i] -eq '--server' -and $i + 1 -lt $ArgsValue.Length) {
+        $server = $ArgsValue[$i + 1].TrimEnd('/')
+        $i++
+      } else {
+        throw "Unknown auth login option: $($ArgsValue[$i])"
+      }
+    }
+    if (-not $server.StartsWith('https://') -and -not $server.StartsWith('http://')) {
+      throw 'Invalid server URL.'
+    }
+    $dir = Get-SnapeConfigDir
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    Set-Content -LiteralPath (Join-Path $dir 'server') -Value $server -NoNewline
+    $device = Invoke-SnapeApi 'POST' '/api/auth/cli/device' @{} -Anonymous
+    $verificationUrl = "$server$($device.verificationPath)"
+    Write-Host "Authorize Snape CLI for your Lore Weaver account."
+    Write-Host "Visit: $verificationUrl"
+    Write-Host "Code:  $($device.userCode)"
+    try { Start-Process $verificationUrl } catch { Write-Host 'Open the URL above manually in your browser.' }
+    Write-Host 'Waiting for browser authorization' -NoNewline
+    for ($i = 0; $i -lt 200; $i++) {
+      Start-Sleep -Seconds ([Math]::Max(1, [int]$device.intervalSeconds))
+      $result = Invoke-SnapeApi 'POST' '/api/auth/cli/device/token' @{ deviceCode = $device.deviceCode } -Anonymous
+      if ($result.token) {
+        Save-SnapeToken $result.token
+        $user = Invoke-SnapeApi 'GET' '/api/auth/me'
+        Write-Host "`nSnape CLI signed in as $($user.user.email)."
+        return
+      }
+      Write-Host '.' -NoNewline
+    }
+    throw 'Authorization expired; run snape auth login again.'
+  }
+  if ($action -eq 'status') {
+    if (-not (Get-SnapeToken)) { Write-Host 'Not signed in. Run snape auth login.'; return }
+    $user = Invoke-SnapeApi 'GET' '/api/auth/me'
+    Write-Host "Signed in as $($user.user.email) ($($user.user.uid))"
+    return
+  }
+  if ($action -eq 'logout') {
+    if (Get-SnapeToken) {
+      try { Invoke-SnapeApi 'POST' '/api/auth/logout' @{} | Out-Null }
+      catch { Write-Warning 'Remote logout failed; removing the local token anyway.' }
+    }
+    $tokenFile = Join-Path (Get-SnapeConfigDir) 'session'
+    if (Test-Path -LiteralPath $tokenFile) { Remove-Item -LiteralPath $tokenFile -Force }
+    Write-Host 'Snape CLI signed out.'
+    return
+  }
+  throw 'Usage: snape auth login [--server URL] | status | logout'
+}
+
+function Invoke-SnapeCommunity([string[]]$ArgsValue) {
+  if (-not $ArgsValue.Length) { throw 'Usage: snape community stories|comments|comment|kudos|reactions ...' }
+  $action = $ArgsValue[0].ToLowerInvariant()
+  if ($action -notin @('stories', 'comments', 'comment', 'kudos', 'reactions')) {
+    throw 'Usage: snape community stories|comments|comment|kudos|reactions ...'
+  }
+  if ($action -eq 'stories') {
+    $result = Invoke-SnapeApi 'GET' '/api/public-stories'
+    if ($ArgsValue -contains '--json') { $result | ConvertTo-Json -Depth 30; return }
+    foreach ($story in $result.stories) {
+      Write-Output ("{0}`t{1}`t{2}" -f $story.id, $story.title, $story.authorName)
+    }
+    return
+  }
+
+  if ($ArgsValue.Length -lt 2) { throw "Usage: snape community $action <public-story-id> [options]" }
+  $publicId = $ArgsValue[1]
+  if ($publicId -notmatch '^[A-Za-z0-9_-]{1,128}$') { throw 'Invalid public story ID.' }
+  $tail = @()
+  if ($ArgsValue.Length -gt 2) { $tail = @($ArgsValue[2..($ArgsValue.Length - 1)]) }
+  $targetType = ''
+  $targetId = ''
+  $json = $tail -contains '--json'
+  $method = 'GET'
+  $postBody = $null
+
+  if ($action -eq 'comment' -or ($action -eq 'comments' -and $tail.Length -gt 0 -and $tail[0] -eq 'post')) {
+    if ($action -eq 'comments') { $tail = @($tail | Select-Object -Skip 1) }
+    if (-not $tail.Length) { throw 'Comment text is required.' }
+    $commentText = $tail[0]
+    $tail = @($tail | Select-Object -Skip 1)
+    $method = 'POST'
+    $action = 'comments'
+    $postBody = @{ body = $commentText }
+  }
+  if ($action -eq 'kudos' -and $tail -contains 'give') {
+    $method = 'POST'
+    $action = 'kudos'
+  }
+  if ($action -eq 'reactions' -and $tail.Length -gt 0 -and $tail[0] -eq 'toggle') {
+    if ($tail.Length -lt 2) { throw 'Reaction key is required.' }
+    $method = 'POST'
+    $postBody = @{ reactionKey = $tail[1] }
+    $tail = @($tail | Select-Object -Skip 2)
+  }
+
+  for ($i = 0; $i -lt $tail.Length; $i++) {
+    if ($tail[$i] -eq '--target' -and $i + 1 -lt $tail.Length) {
+      $i++
+      $targetType = $tail[$i]
+    }
+    elseif ($tail[$i] -eq '--id' -and $i + 1 -lt $tail.Length) {
+      $i++
+      $targetId = $tail[$i]
+    }
+    elseif ($tail[$i] -eq '--json') { $json = $true }
+    elseif ($action -eq 'kudos' -and $tail[$i] -eq 'give') {}
+    else { throw "Unknown community option: $($tail[$i])" }
+  }
+  if ($targetType -eq 'turn') { $targetType = 'scene' }
+  if ($targetType -and $targetType -notin @('story', 'chapter', 'scene')) {
+    throw 'Target must be story, chapter, or turn.'
+  }
+  if (-not $targetType) { $targetType = 'story' }
+  if ($targetType -ne 'story' -and -not $targetId) {
+    throw 'A valid chapter or turn ID is required.'
+  }
+  if (-not $targetId) { $targetId = $publicId }
+  if ($targetType -ne 'story' -and $targetId -notmatch '^[A-Za-z0-9_-]{1,128}$') {
+    throw 'A valid chapter or turn ID is required.'
+  }
+
+  $path = "/api/public-stories/$publicId/$action"
+  if ($method -eq 'GET') {
+    if ($action -eq 'comments' -and -not ($tail -contains '--target')) {
+      $path += ''
+    } else {
+      $path += "?targetType=$targetType&targetId=$targetId"
+    }
+  } elseif ($action -eq 'comments') {
+    $postBody.targetType = $targetType
+    $postBody.targetId = $targetId
+  } elseif ($action -eq 'kudos') {
+    $postBody = @{ targetType = $targetType; targetId = $targetId }
+  } elseif ($action -eq 'reactions') {
+    $postBody.targetType = $targetType
+    $postBody.targetId = $targetId
+  }
+
+  $result = Invoke-SnapeApi $method $path $postBody
+  if ($json) { $result | ConvertTo-Json -Depth 30; return }
+  if ($action -eq 'comments') {
+    $comments = if ($result.comments) { $result.comments } elseif ($result.comment) { @($result.comment) } else { @() }
+    if (-not $comments.Count) { Write-Host 'No comments.'; return }
+    foreach ($comment in $comments) {
+      Write-Output ("[{0}] {1} ({2}): {3}" -f $comment.targetLabel, $comment.authorName, $comment.moderationStatus, $comment.body)
+    }
+  } else {
+    $result | ConvertTo-Json -Depth 20
+  }
+}
+
 $cmd = 'help'
 if ($CliArgs -and $CliArgs.Length -gt 0) {
   $cmd = $CliArgs[0].ToLowerInvariant()
+}
+
+if ($cmd -eq 'auth') {
+  Invoke-SnapeAuth @($CliArgs | Select-Object -Skip 1)
+  exit 0
+}
+
+if ($cmd -eq 'community') {
+  Invoke-SnapeCommunity @($CliArgs | Select-Object -Skip 1)
+  exit 0
 }
 
 if ($cmd -eq 'clone') {
@@ -3093,7 +3661,7 @@ if ($cmd -ne 'help' -and $cmd -ne '--help' -and $cmd -ne '-h') {
 }
 
 Write-Host 'Snape CLI (snape.sh) - Lore Weaver Git CLI'
-Write-Host 'Commands: clone <url> | init [slug] | ls | tree <slug> | new story/turn | gen <text|md|html|icon|illustration|turn> | model | hash <spec> | savepoint <slug> <tag> | sync [msg] | <git-command>'
+Write-Host 'Commands: auth login/status/logout | community stories/comments/comment/kudos/reactions | clone <url> | init [slug] | ls | tree <slug> | new story/turn | gen <text|md|html|icon|illustration|turn> | model | hash <spec> | savepoint <slug> <tag> | sync [msg] | <git-command>'
 
 # __SNAPE_PS_END__
 __SNAPE_PS_HEREDOC__

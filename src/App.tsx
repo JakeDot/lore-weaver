@@ -332,6 +332,7 @@ export default function App() {
     pushCollaborationUpdate,
     listPublicStories,
     fetchPublicStory,
+    addPlaygroundTurn,
     syncPublicStoryListing,
     deletePublicStory,
     listStoryComments,
@@ -2117,6 +2118,21 @@ export default function App() {
     }));
   };
 
+  const handlePostPlaygroundTurn = async (
+    publicId: string,
+    payload: { sceneTitle: string; body: string },
+  ) => {
+    const updatedStory = await addPlaygroundTurn(publicId, payload);
+    setCloudPublicStories((prev) =>
+      prev.some((story) => story.id === publicId)
+        ? prev.map((story) => (story.id === publicId ? updatedStory : story))
+        : [updatedStory, ...prev],
+    );
+    setRemotePublicStory((current) =>
+      current?.id === publicId ? updatedStory : current,
+    );
+  };
+
   const handleDeleteStoryComment = async (
     publicId: string,
     commentId: string,
@@ -2571,7 +2587,8 @@ export default function App() {
               currentReaderUid={currentReaderUid}
               currentReaderName={activeUsername}
               isOwner={
-                activePublicCanAssignAuthor || activePublicMatchesLocalOwner
+                !activePublicStory.isPlayground &&
+                (activePublicCanAssignAuthor || activePublicMatchesLocalOwner)
               }
               displayMode={storyDisplayMode}
               onChangeDisplayMode={setStoryDisplayMode}
@@ -2590,6 +2607,7 @@ export default function App() {
               onQuickCreateCollection={handleQuickCreateCollection}
               onBackToIndex={handleExitPublicStory}
               onGiveKudo={handleGiveStoryKudo}
+              onPostTurn={handlePostPlaygroundTurn}
               onAddComment={handleAddStoryComment}
               onDeleteComment={handleDeleteStoryComment}
               reactions={remoteReactionsByStory[activePublicStory.id]}

@@ -32,6 +32,7 @@ import {
   type StoryReactionKey,
   type StoryReactionSummary,
 } from '../../src/utils/reactions';
+import { createPlaygroundStory, PLAYGROUND_STORY_ID } from '../../src/utils/playground';
 
 function createMemoryDataStore(): DataStore & {
   seedAdmin: (email: string, password: string) => Promise<{ uid: string; email: string }>;
@@ -54,11 +55,17 @@ function createMemoryDataStore(): DataStore & {
   >();
   const usersByEmail = new Map<string, string>();
   const sessions = new Map<string, string>();
+  const cliDevices = new Map<
+    string,
+    { userCode: string; uid?: string; expiresAtMs: number }
+  >();
   const stories = new Map<string, Map<string, StoryProject>>();
-  const publicStories = new Map<string, PublicStoryWork>();
+  const publicStories = new Map<string, PublicStoryWork>([
+    [PLAYGROUND_STORY_ID, createPlaygroundStory()],
+  ]);
   const comments = new Map<string, StoryComment[]>();
   const kudos = new Set<string>();
-  const reactions = new Map<string, Set<string>>(); // `${publicId}:${reactionKey}` -> Set<actorId>
+  const reactions = new Map<string, Set<string>>();
   let systemSkills: AiSkill[] = [];
 
   const sanitizePublicMembers = (members?: StoryMember[]): StoryMember[] =>
@@ -92,12 +99,18 @@ function createMemoryDataStore(): DataStore & {
     ).length;
   };
 
-  const buildReactionSummary = (publicId: string, actorId: string | null): StoryReactionSummary => {
+  const buildReactionSummary = (
+    publicId: string,
+    actorId: string | null,
+    targetType: 'story' | 'chapter' | 'scene' = 'story',
+    targetId = publicId,
+  ): StoryReactionSummary => {
     const counts: Partial<Record<StoryReactionKey, number>> = {};
     const myReactions: StoryReactionKey[] = [];
+    const prefix = `${publicId}:${targetType}:${targetId}:`;
     for (const [k, actors] of reactions.entries()) {
-      if (!k.startsWith(`${publicId}:`)) continue;
-      const reactionKey = k.slice(publicId.length + 1);
+      if (!k.startsWith(prefix)) continue;
+      const reactionKey = k.slice(prefix.length);
       if (!isValidReactionKey(reactionKey)) continue;
       if (actors.size > 0) counts[reactionKey] = actors.size;
       if (actorId && actors.has(actorId)) myReactions.push(reactionKey);
@@ -108,6 +121,17 @@ function createMemoryDataStore(): DataStore & {
       megaKudosCount: counts.mega_kudos ?? 0,
     };
   };
+
+  const publicTargetExists = (
+    story: PublicStoryWork,
+    targetType: 'story' | 'chapter' | 'scene',
+    targetId: string,
+  ) =>
+    targetType === 'story'
+      ? targetId === story.id
+      : targetType === 'chapter'
+        ? story.chapters.some((chapter) => chapter.id === targetId)
+        : story.turns.some((turn) => turn.id === targetId);
 
   const notImpl = async () => {
     throw new Error('Not implemented in memory test store');
@@ -246,6 +270,38 @@ function createMemoryDataStore(): DataStore & {
         settings: record.settings,
       };
     },
+    async createCliDeviceAuthorization() {
+      const deviceCode = generateSessionToken();
+      const code = crypto.randomBytes(4).toString('hex').toUpperCase();
+      const userCode = `${code.slice(0, 4)}-${code.slice(4)}`;
+      const expiresAtMs = Date.now() + 10 * 60 * 1000;
+      cliDevices.set(deviceCode, { userCode, expiresAtMs });
+      return { deviceCode, userCode, expiresAtMs };
+    },
+    async authorizeCliDevice(userCode, user) {
+      const normalized = userCode.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const found = Array.from(cliDevices.entries()).find(
+        ([, device]) =>
+          device.userCode.replace('-', '') === normalized &&
+          device.expiresAtMs > Date.now() &&
+          !device.uid,
+      );
+      if (!found) return false;
+      found[1].uid = user.uid;
+      return true;
+    },
+    async pollCliDeviceAuthorization(deviceCode) {
+      const device = cliDevices.get(deviceCode);
+      if (!device || device.expiresAtMs <= Date.now()) {
+        cliDevices.delete(deviceCode);
+        return { status: 'expired' };
+      }
+      if (!device.uid) return { status: 'pending' };
+      cliDevices.delete(deviceCode);
+      const token = generateSessionToken();
+      sessions.set(hashSessionToken(token), device.uid);
+      return { status: 'authorized', token };
+    },
     async loginUser({ email, password }) {
       const normalized = normalizeEmail(email);
       const matchedKey = getEmailLookupVariants(normalized).find((v) => usersByEmail.has(v));
@@ -362,7 +418,39 @@ function createMemoryDataStore(): DataStore & {
       const found = publicStories.get(publicId);
       return found ? sanitizePublicWork(found) : null;
     },
+    async addPlaygroundTurn(publicId, user, payload) {
+      const story = publicStories.get(publicId);
+      const body = payload.body.trim();
+      if (publicId !== PLAYGROUND_STORY_ID || !story?.isPlayground || !body) return null;
+      const now = Date.now();
+      const turnNumber = Math.max(...story.turns.map((turn) => turn.turnNumber)) + 1;
+      story.turns.push({
+        id: `playturn-${turnNumber}`,
+        turnNumber,
+        authorName: user ? user.username || user.displayName : 'Guest',
+        sceneTitle: payload.sceneTitle.trim() || 'A New Turn',
+        location: 'The Playground',
+        inStoryTime: 'Now',
+        userAction: null,
+        prose: body.split(/\r?\n/).map((line) => line.trim()).filter(Boolean),
+        choices: [],
+        selectedChoiceId: null,
+        activeCharacters: [],
+        continuityNotes: [],
+        continuityWarning: null,
+        timestamp: now,
+      });
+      story.updatedAtMs = now;
+      story.wordCount = story.turns.reduce(
+        (total, turn) => total + turn.prose.join(' ').trim().split(/\s+/).filter(Boolean).length,
+        0,
+      );
+      return sanitizePublicWork(story);
+    },
     async syncPublicStory(user, publicId, story) {
+      if (publicId === PLAYGROUND_STORY_ID) {
+        throw makeAuthError('Forbidden.', 403, 'forbidden');
+      }
       const existing = publicStories.get(publicId);
       if (existing && existing.ownerUid !== user.uid && !isAdmin(user)) {
         throw makeAuthError('Forbidden.', 403, 'forbidden');
@@ -389,6 +477,7 @@ function createMemoryDataStore(): DataStore & {
       return sanitizePublicWork(saved);
     },
     async deletePublicStory(user, publicId) {
+      if (publicId === PLAYGROUND_STORY_ID) return false;
       const existing = publicStories.get(publicId);
       if (!existing) return false;
       if (existing.ownerUid !== user.uid && !isAdmin(user)) {
@@ -543,13 +632,20 @@ function createMemoryDataStore(): DataStore & {
       }
       return removed;
     },
-    async listStoryComments(publicId, viewer) {
+    async listStoryComments(publicId, viewer, targetType, targetId) {
       const list = comments.get(publicId) ?? [];
       const story = publicStories.get(publicId);
+      const scoped = targetType && targetId
+        ? list.filter((comment) =>
+            targetType === 'story'
+              ? !comment.targetType || comment.targetType === 'story'
+              : comment.targetType === targetType && comment.targetId === targetId,
+          )
+        : list;
       if (viewer && story && canModerate(story, viewer.uid, viewer.role)) {
-        return list;
+        return scoped;
       }
-      return list.filter(
+      return scoped.filter(
         (c) =>
           (c.moderationStatus !== 'pending' && c.moderationStatus !== 'rejected') ||
           (viewer && c.authorUid === viewer.uid && c.moderationStatus === 'pending'),
@@ -579,6 +675,9 @@ function createMemoryDataStore(): DataStore & {
         authorStoryRole,
         moderationStatus,
         body: payload.body,
+        targetType: payload.targetType,
+        targetId: payload.targetId,
+        targetLabel: payload.targetLabel,
         storyIsPrivate: story.isPrivate,
         createdAtMs: Date.now(),
         updatedAtMs: Date.now(),
@@ -622,27 +721,50 @@ function createMemoryDataStore(): DataStore & {
       if (story) recalcCommentCount(story);
       return true;
     },
-    async hasGivenKudo(publicId, kudoId) {
-      return kudos.has(`${publicId}:${kudoId}`);
-    },
-    async giveKudo(publicId, kudoId) {
+    async getKudosSummary(publicId, kudoId, targetType = 'story', targetId = publicId) {
       const story = publicStories.get(publicId);
-      if (!story) return null;
-      const key = `${publicId}:${kudoId}`;
+      if (!story || !publicTargetExists(story, targetType, targetId)) return null;
+      const prefix = `${publicId}:${targetType}:${targetId}:`;
+      const kudosCount =
+        targetType === 'story'
+          ? story.kudosCount
+          : Array.from(kudos).filter((key) => key.startsWith(prefix)).length;
+      return {
+        kudosCount,
+        hasGiven: kudoId
+          ? kudos.has(`${prefix}${kudoId}`)
+          : false,
+      };
+    },
+    async giveKudo(publicId, kudoId, _ownerUid, targetType = 'story', targetId = publicId) {
+      const story = publicStories.get(publicId);
+      if (!story || !publicTargetExists(story, targetType, targetId)) return null;
+      const prefix = `${publicId}:${targetType}:${targetId}:`;
+      const key = `${prefix}${kudoId}`;
       if (!kudos.has(key)) {
         kudos.add(key);
-        story.kudosCount += 1;
+        if (targetType === 'story') story.kudosCount += 1;
       }
-      return story.kudosCount;
+      return targetType === 'story'
+        ? story.kudosCount
+        : Array.from(kudos).filter((entry) => entry.startsWith(prefix)).length;
     },
-    async getStoryReactions(publicId, actorId) {
-      if (!publicStories.has(publicId)) return null;
-      return buildReactionSummary(publicId, actorId);
-    },
-    async toggleStoryReaction(publicId, reactionKey, actorId) {
+    async getStoryReactions(publicId, actorId, targetType = 'story', targetId = publicId) {
       const story = publicStories.get(publicId);
-      if (!story) return null;
-      const key = `${publicId}:${reactionKey}`;
+      if (!story || !publicTargetExists(story, targetType, targetId)) return null;
+      return buildReactionSummary(publicId, actorId, targetType, targetId);
+    },
+    async toggleStoryReaction(
+      publicId,
+      reactionKey,
+      actorId,
+      _ownerUid,
+      targetType = 'story',
+      targetId = publicId,
+    ) {
+      const story = publicStories.get(publicId);
+      if (!story || !publicTargetExists(story, targetType, targetId)) return null;
+      const key = `${publicId}:${targetType}:${targetId}:${reactionKey}`;
       let bucket = reactions.get(key);
       if (!bucket) {
         bucket = new Set();
@@ -653,9 +775,11 @@ function createMemoryDataStore(): DataStore & {
       } else {
         bucket.add(actorId);
       }
-      const summary = buildReactionSummary(publicId, actorId);
-      story.reactionCounts = summary.counts;
-      story.megaKudosCount = summary.megaKudosCount;
+      const summary = buildReactionSummary(publicId, actorId, targetType, targetId);
+      if (targetType === 'story') {
+        story.reactionCounts = summary.counts;
+        story.megaKudosCount = summary.megaKudosCount;
+      }
       return summary;
     },
     listCollections: async () => [],
@@ -754,6 +878,118 @@ describe('server MongoDB API routes, password hashing, and RBAC', () => {
 
     const adminUnauth = await fetch(`${baseUrl}/api/admin/stories`);
     expect(adminUnauth.status).toBe(401);
+  });
+
+  it('publishes the shared Playground and accepts guest and signed-in turns', async () => {
+    const listResponse = await fetch(`${baseUrl}/api/public-stories`);
+    const listData = (await listResponse.json()) as { stories: PublicStoryWork[] };
+    const playground = listData.stories.find((story) => story.id === PLAYGROUND_STORY_ID);
+    expect(playground?.isPlayground).toBe(true);
+    expect(playground?.turns[0].sceneTitle).toBe('The Doorway');
+
+    const guestResponse = await fetch(
+      `${baseUrl}/api/public-stories/${PLAYGROUND_STORY_ID}/turns`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sceneTitle: 'A guest turn', body: 'A guest continues the story.' }),
+      },
+    );
+    expect(guestResponse.status).toBe(201);
+    const guestData = (await guestResponse.json()) as { story: PublicStoryWork };
+    expect(guestData.story.turns.at(-1)).toMatchObject({
+      authorName: 'Guest',
+      sceneTitle: 'A guest turn',
+    });
+
+    const invalidResponse = await fetch(
+      `${baseUrl}/api/public-stories/${PLAYGROUND_STORY_ID}/turns`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ body: '   ' }),
+      },
+    );
+    expect(invalidResponse.status).toBe(400);
+
+    const loginResponse = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: adminEmail, password: adminPassword }),
+    });
+    const loginData = (await loginResponse.json()) as { token: string };
+    const signedInResponse = await fetch(
+      `${baseUrl}/api/public-stories/${PLAYGROUND_STORY_ID}/turns`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${loginData.token}`,
+        },
+        body: JSON.stringify({ body: 'An account holder adds another turn.' }),
+      },
+    );
+    expect(signedInResponse.status).toBe(201);
+    const signedInData = (await signedInResponse.json()) as { story: PublicStoryWork };
+    expect(signedInData.story.turns.at(-1)?.authorName).not.toBe('Guest');
+  });
+
+  it('authorizes a CLI device through an existing signed-in web account exactly once', async () => {
+    const startResponse = await fetch(`${baseUrl}/api/auth/cli/device`, { method: 'POST' });
+    expect(startResponse.status).toBe(201);
+    const device = (await startResponse.json()) as {
+      deviceCode: string;
+      userCode: string;
+      verificationPath: string;
+      intervalSeconds: number;
+    };
+    expect(device.userCode).toMatch(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+    expect(device.verificationPath).toContain(encodeURIComponent(device.userCode));
+    expect(device.intervalSeconds).toBeGreaterThan(0);
+
+    const pending = await fetch(`${baseUrl}/api/auth/cli/device/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceCode: device.deviceCode }),
+    });
+    expect((await pending.json() as { status: string }).status).toBe('authorization_pending');
+
+    const account = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'cli-device@example.com', password: 'strong-password-cli' }),
+    });
+    const accountData = (await account.json()) as { token: string };
+    const authorized = await fetch(`${baseUrl}/api/auth/cli/device/authorize`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accountData.token}`,
+      },
+      body: JSON.stringify({ userCode: device.userCode.toLowerCase() }),
+    });
+    expect(authorized.status).toBe(200);
+
+    const tokenResponse = await fetch(`${baseUrl}/api/auth/cli/device/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceCode: device.deviceCode }),
+    });
+    const tokenData = (await tokenResponse.json()) as { status: string; token: string };
+    expect(tokenData.status).toBe('authorized');
+    expect(tokenData.token).toBeTruthy();
+
+    const me = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${tokenData.token}` },
+    });
+    expect(me.status).toBe(200);
+
+    const replay = await fetch(`${baseUrl}/api/auth/cli/device/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceCode: device.deviceCode }),
+    });
+    expect(replay.status).toBe(410);
   });
 
   it('creates and reuses passwordless accounts through verified Google sign-in', async () => {
@@ -955,13 +1191,102 @@ describe('server MongoDB API routes, password hashing, and RBAC', () => {
           isPrivate: false,
           tags: { rating: 'General', warnings: [], fandoms: [], relationships: [], characters: [], freeformTags: [], completionStatus: 'WIP' },
           turns: [{ id: 't-1', turnNumber: 1, prose: ['Fog settled.'] }],
-          chapters: [],
+          chapters: [{ id: 'ch-1', chapterNumber: 1, title: 'Arrival', turnIds: ['t-1'] }],
           characters: [],
           wordCount: 2,
         },
       }),
     });
     expect(pubRes.status).toBe(200);
+
+    const turnComment = await fetch(
+      `${baseUrl}/api/public-stories/pub-story-1/comments`,
+      {
+        method: 'POST',
+        headers: authA,
+        body: JSON.stringify({
+          body: 'The scene’s opening image is vivid.',
+          targetType: 'turn',
+          targetId: 't-1',
+        }),
+      },
+    );
+    expect(turnComment.status).toBe(201);
+    const turnCommentData = (await turnComment.json()) as { comment: StoryComment };
+    expect(turnCommentData.comment.targetType).toBe('scene');
+    expect(
+      (
+        (await (
+          await fetch(
+            `${baseUrl}/api/public-stories/pub-story-1/comments?targetType=turn&targetId=t-1`,
+            { headers: authA },
+          )
+        ).json()) as { comments: StoryComment[] }
+      ).comments.map((comment) => comment.id),
+    ).toContain(turnCommentData.comment.id);
+    expect(
+      (
+        (await (
+          await fetch(
+            `${baseUrl}/api/public-stories/pub-story-1/comments?targetType=chapter&targetId=ch-1`,
+          )
+        ).json()) as { comments: StoryComment[] }
+      ).comments,
+    ).toHaveLength(0);
+    expect(
+      (
+        await fetch(
+          `${baseUrl}/api/public-stories/pub-story-1/comments?targetType=turn&targetId=missing`,
+        )
+      ).status,
+    ).toBe(404);
+
+    const chapterKudo = await fetch(`${baseUrl}/api/public-stories/pub-story-1/kudos`, {
+      method: 'POST',
+      headers: authA,
+      body: JSON.stringify({ targetType: 'chapter', targetId: 'ch-1' }),
+    });
+    expect((await chapterKudo.json() as { kudosCount: number }).kudosCount).toBe(1);
+    const duplicateChapterKudo = await fetch(
+      `${baseUrl}/api/public-stories/pub-story-1/kudos`,
+      {
+        method: 'POST',
+        headers: authA,
+        body: JSON.stringify({ targetType: 'chapter', targetId: 'ch-1' }),
+      },
+    );
+    expect((await duplicateChapterKudo.json() as { kudosCount: number }).kudosCount).toBe(1);
+    const chapterKudoSummary = await fetch(
+      `${baseUrl}/api/public-stories/pub-story-1/kudos?targetType=chapter&targetId=ch-1`,
+      { headers: authA },
+    );
+    expect(await chapterKudoSummary.json()).toEqual({ kudosCount: 1, hasGiven: true });
+
+    const turnReaction = await fetch(
+      `${baseUrl}/api/public-stories/pub-story-1/reactions`,
+      {
+        method: 'POST',
+        headers: authA,
+        body: JSON.stringify({
+          reactionKey: 'spark',
+          targetType: 'turn',
+          targetId: 't-1',
+        }),
+      },
+    );
+    const turnReactionData = (await turnReaction.json()) as StoryReactionSummary;
+    expect(turnReactionData.counts.spark).toBe(1);
+    expect(turnReactionData.myReactions).toContain('spark');
+    const turnReactionSummary = await fetch(
+      `${baseUrl}/api/public-stories/pub-story-1/reactions?targetType=turn&targetId=t-1`,
+      { headers: authA },
+    );
+    expect((await turnReactionSummary.json() as StoryReactionSummary).counts.spark).toBe(1);
+    const storyReactionSummary = await fetch(
+      `${baseUrl}/api/public-stories/pub-story-1/reactions`,
+      { headers: authA },
+    );
+    expect((await storyReactionSummary.json() as StoryReactionSummary).counts.spark).toBeUndefined();
 
     // Register second user Bob
     const regB = await fetch(`${baseUrl}/api/auth/register`, {

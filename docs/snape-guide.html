@@ -184,7 +184,7 @@ snape.cmd gen model</code></pre>
       </div>
     </div>
     <div class="callout">
-      <strong>Requirements:</strong> Git is required for story repositories and SHA-1 operations. Bash is required for the Unix script. All text and artwork generation is local and does not require an API key.
+      <strong>Requirements:</strong> Git is required for story repositories and SHA-1 operations. Bash, curl, and Python 3 are required for Unix CLI commands; Windows uses PowerShell's native HTTP support. Text and artwork generation is local and does not require an API key.
     </div>
 
     <h3>Where to run it</h3>
@@ -206,6 +206,35 @@ snape commit "Polish the opening"</code></pre>
       <li>Inspect it: <code>snape tree moon-garden</code></li>
       <li>Save and publish: <code>snape commit moon-garden "Draft opening" && snape sync "Publish opening"</code></li>
     </ol>
+  </main>
+
+  <main class="page section">
+    <div class="eyebrow">Lore Weaver account</div>
+    <h2>Sign in and use community commands</h2>
+    <p>Snape uses a browser device-code flow, so Google-only accounts and email/password accounts can both authorize the CLI without entering account passwords in a terminal. The CLI session is stored in the OS credential store when available; otherwise it is saved with user-only file permissions on Unix or Windows DPAPI protection.</p>
+    <pre><code>snape auth login
+snape auth status
+snape auth logout
+
+# Override the server for a local or self-hosted instance
+snape auth login --server http://localhost:3000</code></pre>
+    <p>To discover public story IDs before querying community data:</p>
+    <pre><code>snape community stories
+snape community stories --json</code></pre>
+    <table>
+      <thead><tr><th>Command</th><th>Purpose</th></tr></thead>
+      <tbody>
+        <tr><td><code>snape community comments &lt;id&gt; [--json]</code></td><td>Fetch visible story comments; add <code>--target chapter|turn --id &lt;target-id&gt;</code> to filter.</td></tr>
+        <tr><td><code>snape community comment &lt;id&gt; "&lt;text&gt;" [target options]</code></td><td>Post an authenticated comment to the story, a chapter, or a turn.</td></tr>
+        <tr><td><code>snape community kudos &lt;id&gt; [target options]</code></td><td>Read kudos count and your status; add <code>give</code> after the story ID to give kudos.</td></tr>
+        <tr><td><code>snape community reactions &lt;id&gt; [target options]</code></td><td>Read reaction counts and your reactions; add <code>toggle &lt;key&gt;</code> after the story ID to toggle one.</td></tr>
+      </tbody>
+    </table>
+    <pre><code>snape community comments public-story-id --target turn --id turn-01
+snape community comment public-story-id "A lovely scene" --target turn --id turn-01
+snape community kudos public-story-id give --target chapter --id chapter-01
+snape community reactions public-story-id toggle spark --target turn --id turn-01 --json</code></pre>
+    <p>Community reads honor the account's visibility and moderation permissions. Turn targets map to Lore Weaver's <code>scene</code> target type. Chapter and turn kudos/reactions are counted separately from story-level activity.</p>
   </main>
 
   <main class="page section">

@@ -14,6 +14,7 @@ import type {
   UserRole,
 } from '../src/types/story.ts';
 import { isValidReactionKey } from '../src/utils/reactions.ts';
+import { PLAYGROUND_STORY_ID } from '../src/utils/playground.ts';
 import { EMAIL_RE, extractBearerToken, isAdmin, normalizeEmail, VALID_ID_RE } from './auth.ts';
 import type { GoogleIdentity, VerifiedUser } from './auth.ts';
 import { MEDIA_ID_RE, parseAndValidateImagePayload } from './mediaUtils.ts';
@@ -78,6 +79,51 @@ function sendErr(
 
 function isPlainObject(val: unknown): val is Record<string, unknown> {
   return typeof val === 'object' && val !== null && !Array.isArray(val);
+}
+
+function parseCommunityTarget(
+  publicId: string,
+  rawType: unknown,
+  rawId: unknown,
+  allowUnfiltered = false,
+): { targetType?: CommentTargetType; targetId?: string } | null {
+  const hasType = rawType !== undefined;
+  const hasId = rawId !== undefined;
+  if (!hasType && !hasId) {
+    return allowUnfiltered ? {} : { targetType: 'story', targetId: publicId };
+  }
+  if (!hasType && hasId) return null;
+
+  const requestedType = rawType === 'turn' ? 'scene' : rawType;
+  if (
+    typeof requestedType !== 'string' ||
+    !VALID_COMMENT_TARGETS.has(requestedType as CommentTargetType)
+  ) {
+    return null;
+  }
+  const targetType = requestedType as CommentTargetType;
+  const targetId = typeof rawId === 'string' ? rawId.trim() : '';
+  if (targetType === 'story') {
+    return !targetId || targetId === publicId
+      ? { targetType, targetId: publicId }
+      : null;
+  }
+  if (!VALID_ID_RE.test(targetId)) return null;
+  return { targetType, targetId };
+}
+
+function publicTargetExists(
+  story: PublicStoryWork,
+  targetType: CommentTargetType,
+  targetId: string,
+): boolean {
+  if (targetType === 'story') return story.id === targetId;
+  if (targetType === 'chapter') {
+    return story.chapters.some((chapter) => chapter.id === targetId);
+  }
+  return (
+    story.turns.some((turn) => turn.id === targetId)
+  );
 }
 
 export function registerDatabaseRoutes(
@@ -164,6 +210,83 @@ export function registerDatabaseRoutes(
       return res.json(result);
     } catch (err) {
       return sendErr(res, req, err, 'Unable to sign in.');
+    }
+  });
+
+  app.post('/api/auth/cli/device', applyRateLimits(false), async (req, res) => {
+    try {
+      const device = await store.createCliDeviceAuthorization();
+      return res.status(201).json({
+        ...device,
+        verificationPath: `/cli/authorize?user_code=${encodeURIComponent(device.userCode)}`,
+        intervalSeconds: 3,
+      });
+    } catch (err) {
+      return sendErr(res, req, err, 'Unable to start Snape CLI authorization.');
+    }
+  });
+
+  app.post(
+    '/api/auth/cli/device/authorize',
+    applyRateLimits(false),
+    requireAuth,
+    jsonSmall,
+    async (req, res) => {
+      const authUser = (req as RequestWithSecurity).authUser!;
+      const userCode =
+        isPlainObject(req.body) && typeof req.body.userCode === 'string'
+          ? req.body.userCode.trim()
+          : '';
+      if (!/^[A-Z0-9-]{8,12}$/i.test(userCode)) {
+        return res.status(400).json({
+          error: 'Enter the Snape CLI code shown in your terminal.',
+          code: 'invalid_device_code',
+          requestId: getRequestId(req),
+        });
+      }
+      try {
+        const authorized = await store.authorizeCliDevice(userCode, authUser);
+        if (!authorized) {
+          return res.status(410).json({
+            error: 'This Snape CLI code is invalid or expired. Start login again in the terminal.',
+            code: 'expired_device_code',
+            requestId: getRequestId(req),
+          });
+        }
+        return res.json({ authorized: true });
+      } catch (err) {
+        return sendErr(res, req, err, 'Unable to authorize Snape CLI.');
+      }
+    },
+  );
+
+  app.post('/api/auth/cli/device/token', applyRateLimits(false), jsonSmall, async (req, res) => {
+    const deviceCode =
+      isPlainObject(req.body) && typeof req.body.deviceCode === 'string'
+        ? req.body.deviceCode.trim()
+        : '';
+    if (!deviceCode || deviceCode.length > 128) {
+      return res.status(400).json({
+        error: 'A valid Snape CLI device code is required.',
+        code: 'invalid_device_code',
+        requestId: getRequestId(req),
+      });
+    }
+    try {
+      const result = await store.pollCliDeviceAuthorization(deviceCode);
+      if (result.status === 'expired') {
+        return res.status(410).json({
+          error: 'Snape CLI authorization expired. Start login again.',
+          code: 'expired_device_code',
+          requestId: getRequestId(req),
+        });
+      }
+      if (result.status === 'pending') {
+        return res.json({ status: 'authorization_pending' });
+      }
+      return res.json({ status: 'authorized', token: result.token });
+    } catch (err) {
+      return sendErr(res, req, err, 'Unable to check Snape CLI authorization.');
     }
   });
 
@@ -552,6 +675,51 @@ export function registerDatabaseRoutes(
     }
   });
 
+  app.post(
+    '/api/public-stories/:publicId/turns',
+    optionalAuth,
+    applyRateLimits(false),
+    jsonSmall,
+    async (req, res) => {
+      const publicId = String(req.params.publicId || '').trim();
+      if (publicId !== PLAYGROUND_STORY_ID) {
+        return res.status(404).json({
+          error: 'Public story not found.',
+          code: 'not_found',
+          requestId: getRequestId(req),
+        });
+      }
+      const body = isPlainObject(req.body) ? req.body : {};
+      const text = typeof body.body === 'string' ? body.body.trim() : '';
+      const sceneTitle =
+        typeof body.sceneTitle === 'string' ? body.sceneTitle.trim() : '';
+      if (!text || text.length > 5000 || sceneTitle.length > 100) {
+        return res.status(400).json({
+          error: 'A turn must contain 1 to 5000 characters; its title may contain up to 100.',
+          code: 'invalid_request',
+          requestId: getRequestId(req),
+        });
+      }
+      try {
+        const authUser = (req as RequestWithSecurity).authUser ?? null;
+        const story = await store.addPlaygroundTurn(publicId, authUser, {
+          sceneTitle,
+          body: text,
+        });
+        if (!story) {
+          return res.status(404).json({
+            error: 'The Playground story is unavailable.',
+            code: 'not_found',
+            requestId: getRequestId(req),
+          });
+        }
+        return res.status(201).json({ story });
+      } catch (err) {
+        return sendErr(res, req, err, 'Unable to post a Playground turn.');
+      }
+    },
+  );
+
   app.put('/api/public-stories/:publicId', requireAuth, applyRateLimits(false), jsonSnapshot, async (req, res) => {
     const publicId = String(req.params.publicId || '').trim();
     if (!VALID_ID_RE.test(publicId)) {
@@ -675,9 +843,36 @@ export function registerDatabaseRoutes(
     if (!VALID_ID_RE.test(publicId)) {
       return res.status(400).json({ error: 'Invalid story ID.', code: 'invalid_id', requestId: getRequestId(req) });
     }
+    const target = parseCommunityTarget(
+      publicId,
+      req.query.targetType,
+      req.query.targetId,
+      true,
+    );
+    if (!target) {
+      return res.status(400).json({
+        error: 'A valid target type and target ID are required.',
+        code: 'invalid_target',
+        requestId: getRequestId(req),
+      });
+    }
     const authUser = (req as RequestWithSecurity).authUser ?? null;
     try {
-      const comments = await store.listStoryComments(publicId, authUser);
+      if (target.targetType && target.targetId) {
+        const story = await store.getPublicStory(publicId);
+        if (!story) {
+          return res.status(404).json({ error: 'Public story not found.', code: 'not_found', requestId: getRequestId(req) });
+        }
+        if (!publicTargetExists(story, target.targetType, target.targetId)) {
+          return res.status(404).json({ error: 'Story target not found.', code: 'target_not_found', requestId: getRequestId(req) });
+        }
+      }
+      const comments = await store.listStoryComments(
+        publicId,
+        authUser,
+        target.targetType,
+        target.targetId,
+      );
       return res.json({ comments });
     } catch (err) {
       return sendErr(res, req, err, 'Unable to load comments.');
@@ -692,16 +887,31 @@ export function registerDatabaseRoutes(
     if (!isPlainObject(req.body) || typeof req.body.body !== 'string' || !req.body.body.trim()) {
       return res.status(400).json({ error: 'Comment text is required.', code: 'invalid_request', requestId: getRequestId(req) });
     }
+    const target = parseCommunityTarget(
+      publicId,
+      req.body.targetType,
+      req.body.targetId,
+    );
+    if (!target?.targetType || !target.targetId) {
+      return res.status(400).json({
+        error: 'A valid target type and target ID are required.',
+        code: 'invalid_target',
+        requestId: getRequestId(req),
+      });
+    }
     const authUser = (req as RequestWithSecurity).authUser!;
-    const targetType =
-      typeof req.body.targetType === 'string' && VALID_COMMENT_TARGETS.has(req.body.targetType as CommentTargetType)
-        ? (req.body.targetType as CommentTargetType)
-        : undefined;
     try {
+      const story = await store.getPublicStory(publicId);
+      if (!story) {
+        return res.status(404).json({ error: 'Public story not found.', code: 'not_found', requestId: getRequestId(req) });
+      }
+      if (!publicTargetExists(story, target.targetType, target.targetId)) {
+        return res.status(404).json({ error: 'Story target not found.', code: 'target_not_found', requestId: getRequestId(req) });
+      }
       const comment = await store.addStoryComment(authUser, publicId, {
         body: req.body.body,
-        targetType,
-        targetId: typeof req.body.targetId === 'string' ? req.body.targetId : undefined,
+        targetType: target.targetType,
+        targetId: target.targetId,
         targetLabel: typeof req.body.targetLabel === 'string' ? req.body.targetLabel : undefined,
         chapterOrSceneLabel:
           typeof req.body.chapterOrSceneLabel === 'string' ? req.body.chapterOrSceneLabel : undefined,
@@ -764,6 +974,14 @@ export function registerDatabaseRoutes(
     if (!VALID_ID_RE.test(publicId)) {
       return res.status(400).json({ error: 'Invalid story ID.', code: 'invalid_id', requestId: getRequestId(req) });
     }
+    const target = parseCommunityTarget(
+      publicId,
+      req.query.targetType,
+      req.query.targetId,
+    );
+    if (!target?.targetType || !target.targetId) {
+      return res.status(400).json({ error: 'Invalid target.', code: 'invalid_target', requestId: getRequestId(req) });
+    }
     const authUser = (req as RequestWithSecurity).authUser;
     const anonToken = typeof req.query.anonToken === 'string' ? req.query.anonToken.trim() : '';
     const actorId = authUser?.uid
@@ -772,7 +990,12 @@ export function registerDatabaseRoutes(
         ? `a-${anonToken}`
         : null;
     try {
-      const reactions = await store.getStoryReactions(publicId, actorId);
+      const reactions = await store.getStoryReactions(
+        publicId,
+        actorId,
+        target.targetType,
+        target.targetId,
+      );
       if (!reactions) {
         return res.status(404).json({ error: 'Public story not found.', code: 'not_found', requestId: getRequestId(req) });
       }
@@ -788,6 +1011,10 @@ export function registerDatabaseRoutes(
       return res.status(400).json({ error: 'Invalid story ID.', code: 'invalid_id', requestId: getRequestId(req) });
     }
     const body = isPlainObject(req.body) ? req.body : {};
+    const target = parseCommunityTarget(publicId, body.targetType, body.targetId);
+    if (!target?.targetType || !target.targetId) {
+      return res.status(400).json({ error: 'Invalid target.', code: 'invalid_target', requestId: getRequestId(req) });
+    }
     const reactionKey = body.reactionKey;
     if (!isValidReactionKey(reactionKey)) {
       return res.status(400).json({ error: 'Invalid reaction key.', code: 'invalid_reaction', requestId: getRequestId(req) });
@@ -808,6 +1035,8 @@ export function registerDatabaseRoutes(
         reactionKey,
         actorId,
         anonymous ? null : authUser?.uid ?? null,
+        target.targetType,
+        target.targetId,
       );
       if (!reactions) {
         return res.status(404).json({ error: 'Public story not found.', code: 'not_found', requestId: getRequestId(req) });
@@ -823,6 +1052,14 @@ export function registerDatabaseRoutes(
     if (!VALID_ID_RE.test(publicId)) {
       return res.status(400).json({ error: 'Invalid story ID.', code: 'invalid_id', requestId: getRequestId(req) });
     }
+    const target = parseCommunityTarget(
+      publicId,
+      req.query.targetType,
+      req.query.targetId,
+    );
+    if (!target?.targetType || !target.targetId) {
+      return res.status(400).json({ error: 'Invalid target.', code: 'invalid_target', requestId: getRequestId(req) });
+    }
     const authUser = (req as RequestWithSecurity).authUser;
     const anonToken = typeof req.query.anonToken === 'string' ? req.query.anonToken.trim() : '';
     const kudoId = authUser?.uid
@@ -830,12 +1067,17 @@ export function registerDatabaseRoutes(
       : VALID_ID_RE.test(anonToken)
         ? `a-${anonToken}`
         : '';
-    if (!kudoId) {
-      return res.json({ hasGiven: false });
-    }
     try {
-      const hasGiven = await store.hasGivenKudo(publicId, kudoId);
-      return res.json({ hasGiven });
+      const summary = await store.getKudosSummary(
+        publicId,
+        kudoId || null,
+        target.targetType,
+        target.targetId,
+      );
+      if (!summary) {
+        return res.status(404).json({ error: 'Story target not found.', code: 'target_not_found', requestId: getRequestId(req) });
+      }
+      return res.json(summary);
     } catch (err) {
       return sendErr(res, req, err, 'Unable to check kudos status.');
     }
@@ -848,6 +1090,10 @@ export function registerDatabaseRoutes(
     }
     const authUser = (req as RequestWithSecurity).authUser;
     const body = isPlainObject(req.body) ? req.body : {};
+    const target = parseCommunityTarget(publicId, body.targetType, body.targetId);
+    if (!target?.targetType || !target.targetId) {
+      return res.status(400).json({ error: 'Invalid target.', code: 'invalid_target', requestId: getRequestId(req) });
+    }
     const anonymous = body.anonymous === true || !authUser;
     const anonToken = typeof body.anonToken === 'string' ? body.anonToken.trim() : '';
     const kudoId = anonymous
@@ -858,7 +1104,13 @@ export function registerDatabaseRoutes(
       return res.status(400).json({ error: 'A valid kudo identifier is required.', code: 'invalid_request', requestId: getRequestId(req) });
     }
     try {
-      const kudosCount = await store.giveKudo(publicId, kudoId, anonymous ? null : authUser?.uid ?? null);
+      const kudosCount = await store.giveKudo(
+        publicId,
+        kudoId,
+        anonymous ? null : authUser?.uid ?? null,
+        target.targetType,
+        target.targetId,
+      );
       if (kudosCount === null) {
         return res.status(404).json({ error: 'Public story not found.', code: 'not_found', requestId: getRequestId(req) });
       }

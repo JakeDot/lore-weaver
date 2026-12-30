@@ -319,6 +319,11 @@ Centralized Studio Settings behind the gear icon for narrative Gemini model sele
 - **Hierarchical Comments & Anonymous Kudos (\`CommentsSection\`, \`commentsTree.ts\`, \`communityStore.ts\`)**:
   - Both signed-in readers (optional anonymity) and guests (persistent browser \`anon_*\` token) can award permanent deduplicated kudos (\`/publicStories/{publicId}/kudos/{kudoId}\`).
   - Threaded comments and sub-comments anchor to \`story\`, \`chapter\`, or \`scene\`: scene comments roll up into chapters, and chapter + scene comments roll up into the full story view.
+- **Snape CLI Community Access**:
+  - Browser device-code sign-in supports Google and email/password accounts without exposing account passwords to the terminal.
+  - Discover public stories, fetch comments, and read or post target-scoped comments, kudos, and reactions for stories, chapters, and turns; turn targets map to the API's \`scene\` type.
+- **Open Community Playground**:
+  - A built-in shared story lets guests and signed-in readers append attributed turns. Posts are public, limited to 5,000 characters, and protected by the server's request rate limits.
 - **Collections & Story Subscriptions (\`LibraryShelfView\`)**:
   - Create public or private named collections, add or remove stories from index cards or the hovering bar, and subscribe to public stories to track newly added scenes/chapters—synced to \`/users/{uid}/collections\` and \`/users/{uid}/subscriptions\`.
 - **Dual Per-Story Links (Share vs. Collaborate)**:
@@ -363,6 +368,10 @@ ${suiteRows}
 - \`GET /api/health\` — Server liveness check (\`{ ok: true }\`).
 - \`GET /api/config\` & \`GET /api/models\` — Available Gemini narrative models, server key readiness, and the public Google OAuth client ID.
 - \`POST /api/auth/google\` — Verifies a Google ID token and creates or signs in to the matching account without storing a password.
+- \`POST /api/auth/cli/device\`, \`/authorize\`, and \`/token\` — Browser device-code authorization for Snape CLI sessions.
+- \`GET/POST /api/public-stories/:publicId/comments\` — Fetch or post comments, filterable by story, chapter, or scene target.
+- \`GET/POST /api/public-stories/:publicId/kudos\` and \`/reactions\` — Read or update counts and current-user state at story, chapter, or scene scope.
+- \`POST /api/public-stories/lore-weaver-playground/turns\` — Append a public Playground turn as a guest or signed-in reader.
 - \`POST /api/story/deduce-universe\` — Generates opening world, cast dossiers, and initial Cross-Index ledger.
 - \`POST /api/story/deduce-character\` — Canon-aware profile synthesis for a single character.
 - \`POST /api/story/advance\` — Generates next narrative scene, state updates, and branching choices.
@@ -396,6 +405,8 @@ ${suiteRows}
 ├── src/
 │   ├── App.tsx                          # Studio orchestrator, multi-story state, Share & Collab routes
 │   ├── contexts/AuthContext.tsx         # Account sessions, server sync, SharedWork & Collaboration CRUD
+│   ├── components/CliDeviceAuthorization.tsx # Browser approval page for Snape CLI device sign-in
+│   ├── utils/playground.ts              # Shared Playground story ID and opening scene
 │   ├── hooks/
 │   │   ├── useCollabRoom.ts             # WebSocket live participant presence & activity hook
 │   │   └── useNarrativeSpeech.ts        # Pre-computed scene/chapter narration & auto-play hook
@@ -410,6 +421,7 @@ ${suiteRows}
 │   ├── unit/                            # Pure logic & security hygiene unit tests
 │   └── integration/                     # HTTP API, WS hub, and React UI integration tests
 ├── scripts/
+│   ├── snape.sh                         # Cross-platform Git and Lore Weaver community CLI
 │   └── update-readme.ts                 # Automated Playwright screenshot capture & README generator
 └── docs/
     └── screenshots/                     # Auto-generated application screenshots

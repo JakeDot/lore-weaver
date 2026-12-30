@@ -50,6 +50,10 @@ interface PublicStoryViewProps {
     storyId: string,
     options?: { anonymous?: boolean },
   ) => Promise<void> | void;
+  onPostTurn?: (
+    storyId: string,
+    payload: { sceneTitle: string; body: string },
+  ) => Promise<void> | void;
   onAddComment: (
     storyId: string,
     payload: CommentAddPayload,
@@ -93,6 +97,7 @@ export const PublicStoryView: React.FC<PublicStoryViewProps> = ({
   onQuickCreateCollection,
   onBackToIndex,
   onGiveKudo,
+  onPostTurn,
   onAddComment,
   onDeleteComment,
   onOpenInStudio,
@@ -116,6 +121,11 @@ export const PublicStoryView: React.FC<PublicStoryViewProps> = ({
   const [copiedLink, setCopiedLink] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deletingStory, setDeletingStory] = useState(false);
+  const [playgroundTitle, setPlaygroundTitle] = useState('');
+  const [playgroundBody, setPlaygroundBody] = useState('');
+  const [postingTurn, setPostingTurn] = useState(false);
+  const [postTurnError, setPostTurnError] = useState('');
+  const [postTurnMessage, setPostTurnMessage] = useState('');
 
   useEffect(() => {
     setSelectedTurnIndex(0);
@@ -234,6 +244,31 @@ export const PublicStoryView: React.FC<PublicStoryViewProps> = ({
     }
   };
 
+  const handlePostTurn = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!onPostTurn || !playgroundBody.trim() || postingTurn) return;
+    setPostingTurn(true);
+    setPostTurnError('');
+    setPostTurnMessage('');
+    try {
+      await onPostTurn(story.id, {
+        sceneTitle: playgroundTitle.trim(),
+        body: playgroundBody.trim(),
+      });
+      setSelectedTurnIndex(story.turns.length);
+      onChangeDisplayMode('scene');
+      setPlaygroundTitle('');
+      setPlaygroundBody('');
+      setPostTurnMessage('Your turn is now part of the shared story.');
+    } catch (err) {
+      setPostTurnError(
+        err instanceof Error ? err.message : 'Unable to post your turn.',
+      );
+    } finally {
+      setPostingTurn(false);
+    }
+  };
+
   const handleForkToStudio = () => {
     onOpenInStudio({
       id: `proj-fork-${Date.now().toString(36)}`,
@@ -267,6 +302,11 @@ export const PublicStoryView: React.FC<PublicStoryViewProps> = ({
           {turn.location} · {turn.inStoryTime}
         </p>
       </div>
+      {turn.authorName && (
+        <p className="text-xs text-[#6B7280] dark:text-[#94A3B8]">
+          Written by {turn.authorName}
+        </p>
+      )}
       {turn.userAction && (
         <p className="text-xs italic text-[#4B5563] dark:text-[#CBD5E1] px-3.5 py-2 bg-[#F8FAFC] dark:bg-[#161E2E] border border-neutral-200 dark:border-[#263042] rounded-lg">
           Author Direction: {turn.userAction}
@@ -461,6 +501,71 @@ export const PublicStoryView: React.FC<PublicStoryViewProps> = ({
           <p className="text-sm text-[#1F2937] dark:text-[#E2E8F0] leading-relaxed">{story.premise}</p>
         </div>
       </section>
+
+      {story.isPlayground && onPostTurn && (
+        <form
+          onSubmit={(event) => void handlePostTurn(event)}
+          className="rounded-xl border border-[#BFDBFE] dark:border-[#1E40AF]/70 bg-[#EFF6FF] dark:bg-[#172554]/40 p-5 sm:p-6 space-y-3"
+        >
+          <div>
+            <h2 className="font-semibold text-[#1E3A8A] dark:text-[#BFDBFE]">
+              Add the next turn
+            </h2>
+            <p className="mt-1 text-xs text-[#1D4ED8] dark:text-[#93C5FD]">
+              Posting as {isSignedIn ? currentReaderName || 'Reader' : 'Guest'}.
+              Turns are public and become part of the shared story.
+            </p>
+          </div>
+          <label className="block text-xs font-medium text-[#1E3A8A] dark:text-[#BFDBFE]">
+            Turn title (optional)
+            <input
+              value={playgroundTitle}
+              onChange={(event) => {
+                setPlaygroundTitle(event.target.value);
+                setPostTurnMessage('');
+              }}
+              maxLength={100}
+              className="mt-1 w-full rounded-lg border border-[#BFDBFE] dark:border-[#1E40AF] bg-white dark:bg-[#111827] px-3 py-2 text-sm text-[#111827] dark:text-[#F1F5F9]"
+              placeholder="A New Turn"
+            />
+          </label>
+          <label className="block text-xs font-medium text-[#1E3A8A] dark:text-[#BFDBFE]">
+            Your contribution
+            <textarea
+              required
+              value={playgroundBody}
+              onChange={(event) => {
+                setPlaygroundBody(event.target.value);
+                setPostTurnMessage('');
+              }}
+              maxLength={5000}
+              rows={5}
+              className="mt-1 w-full resize-y rounded-lg border border-[#BFDBFE] dark:border-[#1E40AF] bg-white dark:bg-[#111827] px-3 py-2 text-sm leading-relaxed text-[#111827] dark:text-[#F1F5F9]"
+              placeholder="Continue the story..."
+            />
+            <span className="mt-1 block text-right font-mono text-[11px]">
+              {playgroundBody.length}/5000
+            </span>
+          </label>
+          {postTurnError && (
+            <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+              {postTurnError}
+            </p>
+          )}
+          {postTurnMessage && (
+            <p role="status" className="text-sm text-green-800 dark:text-green-300">
+              {postTurnMessage}
+            </p>
+          )}
+          <button
+            type="submit"
+            disabled={postingTurn || !playgroundBody.trim()}
+            className="rounded-lg bg-[#1D4ED8] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1E40AF] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {postingTurn ? 'Posting...' : 'Post Turn'}
+          </button>
+        </form>
+      )}
 
       {/* Inline View Toggle + Scope Navigation */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-[#111827] border border-neutral-200 dark:border-[#263042] rounded-xl px-5 py-3">
